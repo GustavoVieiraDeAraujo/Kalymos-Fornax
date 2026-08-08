@@ -1,0 +1,22 @@
+[project]
+name = "tcc-engine"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "Motor de experimentos para mitigação de cold start em bancos serverless"
+dependencies = [
+    "scikit-learn>=1.5",
+    "numpy>=1.26",
+    "psycopg2-binary>=2.9",
+    "pyyaml>=6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["testes"]
+python_files = ["teste_*.py"]
+python_functions = ["teste_*"]
+
+[project.optional-dependencies]
+desenvolvimento = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
