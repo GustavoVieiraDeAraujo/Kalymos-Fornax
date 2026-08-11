@@ -28,3 +28,20 @@ def gerar_chegadas_pico_comercial(
     return chegadas
 
 
+def gerar_chegadas_constante(
+    horas_simuladas: int,
+    gerador: random.Random,
+    taxa_por_hora: float = 2.7,
+) -> list[float]:
+    """Poisson homogeneo com taxa constante o dia todo."""
+    chegadas = []
+    instante = 0.0
+    total_segundos = horas_simuladas * 3600
+    while instante < total_segundos:
+        intervalo = gerador.expovariate(taxa_por_hora / 3600)
+        instante += intervalo
+        if instante < total_segundos:
+            chegadas.append(instante)
+    return chegadas
+
+
