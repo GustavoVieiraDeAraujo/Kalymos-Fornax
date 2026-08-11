@@ -45,3 +45,36 @@ def gerar_chegadas_constante(
     return chegadas
 
 
+def gerar_chegadas_esporadico(
+    horas_simuladas: int,
+    gerador: random.Random,
+    taxa_de_rajadas_por_hora: float = 0.4,
+    tamanho_minimo_da_rajada: int = 3,
+    tamanho_maximo_da_rajada: int = 15,
+    intervalo_medio_dentro_da_rajada_segundos: float = 20.0,
+) -> list[float]:
+    """Rajadas imprevisiveis seguidas de longos periodos de silencio."""
+    chegadas = []
+    instante = 0.0
+    total_segundos = horas_simuladas * 3600
+    while instante < total_segundos:
+        intervalo_entre_rajadas = gerador.expovariate(taxa_de_rajadas_por_hora / 3600)
+        instante += intervalo_entre_rajadas
+        if instante >= total_segundos:
+            break
+        quantidade_na_rajada = gerador.randint(
+            tamanho_minimo_da_rajada,
+            tamanho_maximo_da_rajada,
+        )
+        instante_dentro_da_rajada = instante
+        for _ in range(quantidade_na_rajada):
+            instante_dentro_da_rajada += gerador.expovariate(
+                1.0 / intervalo_medio_dentro_da_rajada_segundos,
+            )
+            if instante_dentro_da_rajada < total_segundos:
+                chegadas.append(instante_dentro_da_rajada)
+        instante = instante_dentro_da_rajada
+    chegadas.sort()
+    return chegadas
+
+
