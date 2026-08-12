@@ -78,3 +78,20 @@ def gerar_chegadas_esporadico(
     return chegadas
 
 
+def carregar_trace_alibaba_pai(
+    caminho_do_csv: Path,
+    identificador_do_usuario: str,
+) -> list[float]:
+    """Le o trace real do Alibaba PAI e retorna os instantes de chegada em segundos."""
+    chegadas = []
+    with open(caminho_do_csv, newline="") as arquivo:
+        leitor = csv.DictReader(arquivo)
+        for linha in leitor:
+            if linha.get("user") == identificador_do_usuario:
+                instante = float(linha["start_time"])
+                chegadas.append(instante)
+    chegadas.sort()
+    if not chegadas:
+        return chegadas
+    primeiro_instante = chegadas[0]
+    return [instante - primeiro_instante for instante in chegadas]
