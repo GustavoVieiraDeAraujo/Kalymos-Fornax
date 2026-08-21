@@ -1,0 +1,73 @@
+"""Preditor baseado em RandomForest com deteccao de aleatoriedade."""
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+
+
+class PreditorDeProximaChegada:
+    """Estima o intervalo ate a proxima requisicao com base no historico."""
+
+    def __init__(
+        self,
+        numero_de_arvores: int = 100,
+        tamanho_minimo_do_historico: int = 10,
+        tamanho_da_janela_de_features: int = 5,
+        limiar_de_autocorrelacao: float = 0.02,
+        limiar_de_coeficiente_de_variacao: float = 4.0,
+    ):
+        self.modelo = RandomForestRegressor(
+            n_estimators=numero_de_arvores,
+            random_state=42,
+        )
+        self.modelo_treinado = False
+        self.limiar_de_autocorrelacao = limiar_de_autocorrelacao
+        self.limiar_de_coeficiente_de_variacao = limiar_de_coeficiente_de_variacao
+        self.tamanho_da_janela_de_features = tamanho_da_janela_de_features
+        self.tamanho_minimo_do_historico = tamanho_minimo_do_historico
+        self.carga_e_aleatoria = False
+
+    def _extrair_features(self, intervalos: list[float], indice: int) -> list[float]:
+        """Extrai features de uma posicao do historico de intervalos."""
+        janela = self.tamanho_da_janela_de_features
+        inicio = max(0, indice - janela + 1)
+        intervalos_recentes = intervalos[inicio:indice + 1]
+        while len(intervalos_recentes) < janela:
+            intervalos_recentes.insert(0, 0.0)
+        media = np.mean(intervalos_recentes)
+        desvio = np.std(intervalos_recentes)
+        minimo = min(intervalos_recentes)
+        maximo = max(intervalos_recentes)
+        hora_do_dia = 0.0
+        return [
+            *intervalos_recentes,
+            float(media),
+            float(desvio),
+            float(minimo),
+            float(maximo),
+            hora_do_dia,
+        ]
+
+    def _calcular_intervalos(self, chegadas: list[float]) -> list[float]:
+        return [
+            chegadas[indice] - chegadas[indice - 1]
+            for indice in range(1, len(chegadas))
+        ]
+
+    def _detectar_aleatoriedade(self, intervalos: list[float]) -> bool:
+        """Verifica se os intervalos nao apresentam padrao previsivel.
+        Ambos os criterios precisam ser satisfeitos simultaneamente:
+        variancia muito alta E ausencia de autocorrelacao."""
+        if len(intervalos) < 20:
+            return False
+        media = np.mean(intervalos)
+        if media <= 0:
+            return False
+        coeficiente_de_variacao = np.std(intervalos) / media
+        ultimos = intervalos[-20:]
+        autocorrelacao = np.corrcoef(ultimos[:-1], ultimos[1:])[0, 1]
+        variancia_muito_alta = coeficiente_de_variacao > self.limiar_de_coeficiente_de_variacao
+        sem_autocorrelacao = abs(autocorrelacao) < self.limiar_de_autocorrelacao
+        return variancia_muito_alta and sem_autocorrelacao
+
+
+    pass
