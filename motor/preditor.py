@@ -69,5 +69,55 @@ class PreditorDeProximaChegada:
         sem_autocorrelacao = abs(autocorrelacao) < self.limiar_de_autocorrelacao
         return variancia_muito_alta and sem_autocorrelacao
 
+    def treinar(self, chegadas: list[float]) -> None:
+        """Treina o modelo com o historico de chegadas disponivel."""
+        intervalos = self._calcular_intervalos(chegadas)
+        if len(intervalos) < self.tamanho_minimo_do_historico:
+            return
+        self.carga_e_aleatoria = self._detectar_aleatoriedade(intervalos)
+        if self.carga_e_aleatoria:
+            self.modelo_treinado = False
+            return
+        features = []
+        alvos = []
+        janela = self.tamanho_da_janela_de_features
+        for indice in range(janela, len(intervalos)):
+            vetor = self._extrair_features(intervalos, indice - 1)
+            features.append(vetor)
+            alvos.append(intervalos[indice])
+        if len(features) < 5:
+            return
+        matriz_features = np.array(features)
+        vetor_alvos = np.array(alvos)
+        self.modelo.fit(matriz_features, vetor_alvos)
+        self.modelo_treinado = True
 
-    pass
+    def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
+        """Retorna o instante previsto da proxima chegada, ou None se nao conseguir."""
+        intervalos = self._calcular_intervalos(chegadas)
+        if len(intervalos) < self.tamanho_minimo_do_historico:
+            return None
+        if not self.modelo_treinado:
+            self.treinar(chegadas)
+            if not self.modelo_treinado:
+                return None
+        vetor = self._extrair_features(intervalos, len(intervalos) - 1)
+        intervalo_previsto = self.modelo.predict([vetor])[0]
+        if intervalo_previsto <= 0:
+            return None
+        return instante_atual + intervalo_previsto
+
+
+def criar_funcao_de_previsao() -> tuple:
+    """Retorna uma funcao de previsao e o preditor para uso nas estrategias."""
+    preditor = PreditorDeProximaChegada()
+
+    def funcao_de_previsao(
+        historico_de_chegadas: list[float],
+        instante_atual: float,
+    ) -> float | None:
+        if len(historico_de_chegadas) % 20 == 0:
+            preditor.treinar(historico_de_chegadas)
+        return preditor.prever(historico_de_chegadas, instante_atual)
+
+    return funcao_de_previsao, preditor
