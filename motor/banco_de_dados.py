@@ -112,3 +112,97 @@ class BancoDeResultados:
         )
         self.conexao.commit()
 
+    def salvar_resultado(self, rodada_id: int, resultado: ResultadoDaRodada) -> None:
+        eventos_serializados = json.dumps([
+            {
+                "instante": evento.instante_segundos,
+                "cold_start": evento.houve_cold_start,
+                "latencia": evento.latencia_cold_start_segundos,
+            }
+            for evento in resultado.eventos
+        ])
+        self.conexao.execute(
+            """INSERT INTO resultados
+               (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
+                numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
+                tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
+                percentual_de_cold_starts, acuracia_do_preditor, eventos_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                rodada_id,
+                resultado.custo_total,
+                resultado.custo_do_banco_ligado,
+                resultado.custo_da_espera_por_cold_start,
+                resultado.numero_de_cold_starts,
+                resultado.numero_de_requisicoes,
+                resultado.tempo_total_ativo_segundos,
+                resultado.tempo_total_de_espera_segundos,
+                resultado.latencia_media_segundos,
+                resultado.latencia_maxima_segundos,
+                resultado.percentual_de_cold_starts,
+                resultado.acuracia_do_preditor,
+                eventos_serializados,
+            ),
+        )
+        self.conexao.execute(
+            "UPDATE rodadas SET estado = ?, fim_da_execucao = ? WHERE id = ?",
+            (EstadoDaRodada.CONCLUIDA.value, datetime.now().isoformat(), rodada_id),
+        )
+        self.conexao.commit()
+
+    def marcar_como_falha(self, rodada_id: int, mensagem_de_erro: str = "") -> None:
+        self.conexao.execute(
+            "UPDATE rodadas SET estado = ?, fim_da_execucao = ? WHERE id = ?",
+            (EstadoDaRodada.FALHA.value, datetime.now().isoformat(), rodada_id),
+        )
+        self.registrar_heartbeat(rodada_id, -1.0, f"FALHA: {mensagem_de_erro}")
+        self.conexao.commit()
+
+    def buscar_rodadas_pendentes(self) -> list[dict]:
+        cursor = self.conexao.execute(
+            "SELECT * FROM rodadas WHERE estado = ? ORDER BY id",
+            (EstadoDaRodada.PENDENTE.value,),
+        )
+        return [dict(linha) for linha in cursor.fetchall()]
+
+    def buscar_rodadas_com_falha(self) -> list[dict]:
+        cursor = self.conexao.execute(
+            "SELECT * FROM rodadas WHERE estado = ? ORDER BY id",
+            (EstadoDaRodada.FALHA.value,),
+        )
+        return [dict(linha) for linha in cursor.fetchall()]
+
+    def buscar_todos_os_resultados(self) -> list[dict]:
+        cursor = self.conexao.execute("""
+            SELECT rodadas.*, resultados.*
+            FROM rodadas
+            JOIN resultados ON rodadas.id = resultados.rodada_id
+            ORDER BY rodadas.id
+        """)
+        return [dict(linha) for linha in cursor.fetchall()]
+
+    def contar_por_estado(self) -> dict[str, int]:
+        cursor = self.conexao.execute(
+            "SELECT estado, COUNT(*) as quantidade FROM rodadas GROUP BY estado",
+        )
+        return {linha["estado"]: linha["quantidade"] for linha in cursor.fetchall()}
+
+    def verificar_rodada_ja_existe(self, configuracao: ConfiguracaoDaRodada) -> bool:
+        cursor = self.conexao.execute(
+            """SELECT COUNT(*) as quantidade FROM rodadas
+               WHERE semente = ? AND estrategia = ? AND perfil_de_carga = ?
+               AND tempo_limite_de_suspensao_segundos = ? AND margem_de_conservadorismo = ?
+               AND estado = ?""",
+            (
+                configuracao.semente,
+                configuracao.estrategia.value,
+                configuracao.perfil_de_carga.value,
+                configuracao.tempo_limite_de_suspensao_segundos,
+                configuracao.margem_de_conservadorismo,
+                EstadoDaRodada.CONCLUIDA.value,
+            ),
+        )
+        return cursor.fetchone()["quantidade"] > 0
+
+    def fechar(self) -> None:
+        self.conexao.close()
