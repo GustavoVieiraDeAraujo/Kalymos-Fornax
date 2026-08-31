@@ -226,3 +226,27 @@ class ExecutorDeExperimentos:
         assert resultado.numero_de_requisicoes >= 0
         assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
 
+    def executar_todas_as_pendentes(self) -> dict[str, int]:
+        """Executa sequencialmente todas as rodadas pendentes e com falha."""
+        rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
+        rodadas_com_falha = self.banco.buscar_rodadas_com_falha()
+        todas_as_rodadas = rodadas_pendentes + rodadas_com_falha
+        total = len(todas_as_rodadas)
+        concluidas = 0
+        falhas = 0
+        for indice, rodada in enumerate(todas_as_rodadas):
+            try:
+                self.executar_rodada(rodada["id"], rodada)
+                concluidas += 1
+            except Exception:
+                falhas += 1
+            if self.callback_de_progresso:
+                self.callback_de_progresso(indice + 1, total, rodada["id"])
+        return {
+            "total": total,
+            "concluidas": concluidas,
+            "falhas": falhas,
+        }
+
+    def fechar(self) -> None:
+        self.banco.fechar()
