@@ -179,3 +179,50 @@ class ExecutorDeExperimentos:
             )
         raise ValueError(f"Estrategia desconhecida: {configuracao.estrategia}")
 
+    def executar_rodada(self, rodada_id: int, configuracao_dict: dict) -> ResultadoDaRodada:
+        """Executa uma unica rodada e persiste o resultado."""
+        configuracao = ConfiguracaoDaRodada(
+            semente=configuracao_dict["semente"],
+            estrategia=Estrategia(configuracao_dict["estrategia"]),
+            perfil_de_carga=PerfilDeCarga(configuracao_dict["perfil_de_carga"]),
+            horas_simuladas=configuracao_dict["horas_simuladas"],
+            margem_de_conservadorismo=configuracao_dict["margem_de_conservadorismo"],
+            tempo_limite_de_suspensao_segundos=configuracao_dict["tempo_limite_de_suspensao_segundos"],
+            identificador_do_trace=configuracao_dict.get("identificador_do_trace"),
+        )
+        self.banco.marcar_como_executando(rodada_id)
+        gerador = random.Random(configuracao.semente)
+        try:
+            chegadas = self._gerar_chegadas(configuracao, gerador)
+            resultado = self._executar_estrategia(configuracao, chegadas, gerador)
+            self._validar_resultado(configuracao, resultado)
+            self.banco.salvar_resultado(rodada_id, resultado)
+            logger.info(
+                "Rodada %d concluida: %s/%s, %d cold starts de %d requisicoes",
+                rodada_id,
+                configuracao.estrategia.value,
+                configuracao.perfil_de_carga.value,
+                resultado.numero_de_cold_starts,
+                resultado.numero_de_requisicoes,
+            )
+            return resultado
+        except Exception as erro:
+            self.banco.marcar_como_falha(rodada_id, str(erro))
+            logger.error("Rodada %d falhou: %s", rodada_id, erro)
+            raise
+
+    def _validar_resultado(
+        self,
+        configuracao: ConfiguracaoDaRodada,
+        resultado: ResultadoDaRodada,
+    ) -> None:
+        """Verifica invariantes basicos do resultado."""
+        if configuracao.estrategia == Estrategia.E1:
+            assert resultado.numero_de_cold_starts == 0, (
+                "E1 (sempre ligado) nao pode ter cold starts"
+            )
+        assert resultado.numero_de_cold_starts >= 0
+        assert resultado.custo_total >= 0
+        assert resultado.numero_de_requisicoes >= 0
+        assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
+
