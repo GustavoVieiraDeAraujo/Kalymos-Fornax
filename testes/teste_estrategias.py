@@ -1,0 +1,145 @@
+"""Testes para as sete estrategias de gerenciamento de cold start."""
+
+import random
+
+from motor.estrategias import (
+    executar_bidirecional,
+    executar_sempre_ligado,
+    executar_scale_to_zero,
+    executar_sinal_explicito,
+    executar_desligamento_ativo,
+    executar_pre_aquecimento_fixo,
+    executar_pre_aquecimento_adaptativo,
+)
+from motor.preditor import criar_funcao_de_previsao
+from motor.perfis_de_carga import gerar_chegadas_pico_comercial
+
+
+def _gerar_chegadas():
+    return gerar_chegadas_pico_comercial(168, random.Random(42))
+
+
+def teste_e1_sempre_ligado_zero_cold_starts():
+    chegadas = _gerar_chegadas()
+    resultado = executar_sempre_ligado(chegadas, 168)
+    assert resultado.numero_de_cold_starts == 0
+    assert resultado.numero_de_requisicoes == len(chegadas)
+    assert resultado.tempo_total_ativo_segundos == 168 * 3600
+
+
+def teste_e1_custo_maximo():
+    chegadas = _gerar_chegadas()
+    resultado_e1 = executar_sempre_ligado(chegadas, 168)
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    assert resultado_e1.custo_total > resultado_e2.custo_total
+
+
+def teste_e2_scale_to_zero_tem_cold_starts():
+    chegadas = _gerar_chegadas()
+    resultado = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    assert resultado.numero_de_cold_starts > 0
+    assert resultado.custo_total > 0
+
+
+def teste_e2_timeout_maior_menos_cold_starts():
+    chegadas = _gerar_chegadas()
+    resultado_curto = executar_scale_to_zero(chegadas, 10.0, random.Random(42))
+    resultado_longo = executar_scale_to_zero(chegadas, 300.0, random.Random(42))
+    assert resultado_longo.numero_de_cold_starts <= resultado_curto.numero_de_cold_starts
+
+
+def teste_e3_pre_aquecimento_fixo_reduz_cold_starts_em_horario():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    resultado_e3 = executar_pre_aquecimento_fixo(chegadas, 168, 60.0, random.Random(42))
+    assert resultado_e3.numero_de_cold_starts < resultado_e2.numero_de_cold_starts
+
+
+def teste_e3_custo_maior_que_e2():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    resultado_e3 = executar_pre_aquecimento_fixo(chegadas, 168, 60.0, random.Random(42))
+    assert resultado_e3.custo_total > resultado_e2.custo_total
+
+
+def teste_e4a_reduz_cold_starts_em_relacao_a_e2():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    resultado_e4a = executar_pre_aquecimento_adaptativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+    )
+    assert resultado_e4a.numero_de_cold_starts < resultado_e2.numero_de_cold_starts
+
+
+def teste_e4b_reduz_custo_em_relacao_a_e2():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    resultado_e4b = executar_desligamento_ativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+    )
+    assert resultado_e4b.custo_total < resultado_e2.custo_total
+
+
+def teste_e4b_tempo_ativo_menor_que_e2():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    resultado_e4b = executar_desligamento_ativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+    )
+    assert resultado_e4b.tempo_total_ativo_segundos < resultado_e2.tempo_total_ativo_segundos
+
+
+def teste_e4c_bidirecional_reduz_cold_starts_e_custo():
+    chegadas = _gerar_chegadas()
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    resultado_e4c = executar_bidirecional(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+    )
+    assert resultado_e4c.numero_de_cold_starts < resultado_e2.numero_de_cold_starts
+    assert resultado_e4c.custo_total < resultado_e2.custo_total
+
+
+def teste_e4c_valores_positivos():
+    chegadas = _gerar_chegadas()
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    resultado = executar_bidirecional(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+    )
+    assert resultado.custo_total > 0
+    assert resultado.tempo_total_ativo_segundos > 0
+
+
+def teste_e5_sinal_perfeito_minimo_cold_starts():
+    chegadas = _gerar_chegadas()
+    resultado = executar_sinal_explicito(chegadas, 60.0, random.Random(42))
+    assert resultado.numero_de_cold_starts <= 1
+
+
+def teste_e5_com_ruido_mais_cold_starts():
+    chegadas = _gerar_chegadas()
+    resultado_perfeito = executar_sinal_explicito(chegadas, 60.0, random.Random(42))
+    resultado_ruidoso = executar_sinal_explicito(
+        chegadas, 60.0, random.Random(42),
+        desvio_do_ruido_segundos=5.0,
+        gerador_de_ruido=random.Random(99),
+    )
+    assert resultado_ruidoso.numero_de_cold_starts >= resultado_perfeito.numero_de_cold_starts
+
+
+def teste_todas_estrategias_contam_requisicoes_corretamente():
+    chegadas = _gerar_chegadas()
+    total = len(chegadas)
+    resultado_e1 = executar_sempre_ligado(chegadas, 168)
+    resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
+    assert resultado_e1.numero_de_requisicoes == total
+    assert resultado_e2.numero_de_requisicoes == total
+
+
+def teste_cold_starts_nunca_excedem_requisicoes():
+    chegadas = _gerar_chegadas()
+    resultado = executar_scale_to_zero(chegadas, 10.0, random.Random(42))
+    assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
