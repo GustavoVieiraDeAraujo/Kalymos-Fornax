@@ -54,6 +54,42 @@ def teste_reprodutibilidade_com_mesma_semente():
     assert chegadas_a == chegadas_b
 
 
+def teste_carregar_trace_alibaba_pai():
+    import csv
+    import tempfile
+    from pathlib import Path
+    from motor.perfis_de_carga import carregar_trace_alibaba_pai
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, newline="") as arq:
+        escritor = csv.DictWriter(arq, fieldnames=["user", "start_time"])
+        escritor.writeheader()
+        escritor.writerow({"user": "u1", "start_time": "100.0"})
+        escritor.writerow({"user": "u1", "start_time": "200.0"})
+        escritor.writerow({"user": "u2", "start_time": "150.0"})
+        escritor.writerow({"user": "u1", "start_time": "300.0"})
+        caminho = Path(arq.name)
+    chegadas = carregar_trace_alibaba_pai(caminho, "u1")
+    assert len(chegadas) == 3
+    assert chegadas[0] == 0.0
+    assert chegadas[1] == 100.0
+    assert chegadas[2] == 200.0
+    caminho.unlink()
+
+
+def teste_carregar_trace_usuario_inexistente():
+    import csv
+    import tempfile
+    from pathlib import Path
+    from motor.perfis_de_carga import carregar_trace_alibaba_pai
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, newline="") as arq:
+        escritor = csv.DictWriter(arq, fieldnames=["user", "start_time"])
+        escritor.writeheader()
+        escritor.writerow({"user": "u1", "start_time": "100.0"})
+        caminho = Path(arq.name)
+    chegadas = carregar_trace_alibaba_pai(caminho, "inexistente")
+    assert len(chegadas) == 0
+    caminho.unlink()
+
+
 def teste_sementes_diferentes_geram_chegadas_diferentes():
     chegadas_a = gerar_chegadas_pico_comercial(168, random.Random(1))
     chegadas_b = gerar_chegadas_pico_comercial(168, random.Random(2))

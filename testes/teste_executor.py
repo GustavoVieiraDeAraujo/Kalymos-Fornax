@@ -99,3 +99,164 @@ def teste_executar_todas_as_pendentes():
     assert resumo["concluidas"] == 2
     assert resumo["falhas"] == 0
     executor.fechar()
+
+
+def teste_executar_rodada_e3():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E3],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    assert resultado.custo_total > 0
+    executor.fechar()
+
+
+def teste_executar_rodada_e4a():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E4A],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_executar_rodada_e4b():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E4B],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    assert resultado.custo_total > 0
+    executor.fechar()
+
+
+def teste_executar_rodada_e4c():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E4C],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    assert resultado.custo_total > 0
+    executor.fechar()
+
+
+def teste_executar_rodada_e5():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E5],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_cold_starts <= 5
+    executor.fechar()
+
+
+def teste_executar_com_perfil_constante():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.CONSTANTE],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_executar_com_perfil_esporadico():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.ESPORADICO],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_callback_de_progresso():
+    executor = _criar_executor()
+    chamadas = []
+    executor.callback_de_progresso = lambda atual, total, rid: chamadas.append((atual, total, rid))
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[1],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    executor.executar_todas_as_pendentes()
+    assert len(chamadas) == 1
+    assert chamadas[0][0] == 1
+    assert chamadas[0][1] == 1
+    executor.fechar()
+
+
+def teste_executar_rodadas_com_falha_retenta():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    executor.banco.marcar_como_executando(pendentes[0]["id"])
+    executor.banco.marcar_como_falha(pendentes[0]["id"], "erro simulado")
+    resumo = executor.executar_todas_as_pendentes()
+    assert resumo["concluidas"] == 1
+    executor.fechar()
