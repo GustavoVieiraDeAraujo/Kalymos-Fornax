@@ -6,6 +6,7 @@ description = "Motor de experimentos para mitigação de cold start em bancos se
 dependencies = [
     "scikit-learn>=1.5",
     "numpy>=1.26",
+    "scipy>=1.13",
     "psycopg2-binary>=2.9",
     "pyyaml>=6.0",
 ]

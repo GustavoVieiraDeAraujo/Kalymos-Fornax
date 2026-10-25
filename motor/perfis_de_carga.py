@@ -78,6 +78,54 @@ def gerar_chegadas_esporadico(
     return chegadas
 
 
+def gerar_chegadas_noturno(
+    horas_simuladas: int,
+    gerador: random.Random,
+) -> list[float]:
+    """Poisson nao homogeneo invertido: pico a noite (20h-4h), silencio de dia."""
+    chegadas = []
+    instante = 0.0
+    total_segundos = horas_simuladas * 3600
+    while instante < total_segundos:
+        hora_do_dia = (instante / 3600) % 24
+        if 20 <= hora_do_dia or hora_do_dia < 4:
+            taxa_por_hora = 5.0
+        elif 4 <= hora_do_dia < 8 or 18 <= hora_do_dia < 20:
+            taxa_por_hora = 1.5
+        else:
+            taxa_por_hora = 0.3
+        intervalo = gerador.expovariate(taxa_por_hora / 3600)
+        instante += intervalo
+        if instante < total_segundos:
+            chegadas.append(instante)
+    return chegadas
+
+
+def gerar_chegadas_rajada_periodica(
+    horas_simuladas: int,
+    gerador: random.Random,
+    periodo_horas: float = 6.0,
+    duracao_rajada_minutos: float = 30.0,
+    taxa_na_rajada_por_hora: float = 12.0,
+    taxa_fora_da_rajada_por_hora: float = 0.2,
+) -> list[float]:
+    """Rajadas previssiveis em intervalos regulares, silencio entre elas."""
+    chegadas = []
+    instante = 0.0
+    total_segundos = horas_simuladas * 3600
+    periodo_segundos = periodo_horas * 3600
+    duracao_rajada_segundos = duracao_rajada_minutos * 60
+    while instante < total_segundos:
+        posicao_no_ciclo = instante % periodo_segundos
+        dentro_da_rajada = posicao_no_ciclo < duracao_rajada_segundos
+        taxa = taxa_na_rajada_por_hora if dentro_da_rajada else taxa_fora_da_rajada_por_hora
+        intervalo = gerador.expovariate(taxa / 3600)
+        instante += intervalo
+        if instante < total_segundos:
+            chegadas.append(instante)
+    return chegadas
+
+
 def carregar_trace_alibaba_pai(
     caminho_do_csv: Path,
     identificador_do_usuario: str,

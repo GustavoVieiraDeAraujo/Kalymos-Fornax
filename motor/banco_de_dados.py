@@ -10,6 +10,8 @@ from motor.modelos import (
     ResultadoDaRodada,
     EstadoDaRodada,
     PerfilDeCarga,
+    CenarioDeColdStart,
+    ModeloPreditivo,
     ConfiguracaoDaRodada,
 )
 
@@ -25,6 +27,7 @@ class BancoDeResultados:
         self.conexao = sqlite3.connect(str(caminho))
         self.conexao.row_factory = sqlite3.Row
         self._criar_tabelas()
+        self._migrar_se_necessario()
 
     def _criar_tabelas(self) -> None:
         self.conexao.executescript("""
@@ -38,6 +41,8 @@ class BancoDeResultados:
                 margem_de_conservadorismo REAL NOT NULL,
                 tempo_limite_de_suspensao_segundos REAL NOT NULL,
                 identificador_do_trace TEXT,
+                cenario_de_cold_start TEXT NOT NULL DEFAULT 'moderado',
+                modelo_preditivo TEXT NOT NULL DEFAULT 'random_forest',
                 infraestrutura_real BOOLEAN NOT NULL DEFAULT 0,
                 inicio_da_execucao TEXT,
                 fim_da_execucao TEXT,
@@ -58,6 +63,15 @@ class BancoDeResultados:
                 latencia_maxima_segundos REAL NOT NULL,
                 percentual_de_cold_starts REAL NOT NULL,
                 acuracia_do_preditor REAL,
+                latencia_p50_segundos REAL NOT NULL DEFAULT 0.0,
+                latencia_p90_segundos REAL NOT NULL DEFAULT 0.0,
+                latencia_p95_segundos REAL NOT NULL DEFAULT 0.0,
+                latencia_p99_segundos REAL NOT NULL DEFAULT 0.0,
+                numero_de_transicoes_frio_quente INTEGER NOT NULL DEFAULT 0,
+                tempo_medio_entre_cold_starts_segundos REAL NOT NULL DEFAULT 0.0,
+                tempo_ate_primeiro_cold_start_segundos REAL NOT NULL DEFAULT 0.0,
+                maior_sequencia_sem_cold_start INTEGER NOT NULL DEFAULT 0,
+                custo_normalizado_por_requisicao REAL NOT NULL DEFAULT 0.0,
                 eventos_json TEXT,
                 FOREIGN KEY (rodada_id) REFERENCES rodadas(id)
             );
@@ -77,13 +91,47 @@ class BancoDeResultados:
         """)
         self.conexao.commit()
 
+    def _migrar_se_necessario(self) -> None:
+        """Adiciona colunas novas em bancos criados antes da expansao."""
+        cursor = self.conexao.execute("PRAGMA table_info(rodadas)")
+        colunas_rodadas = {linha["name"] for linha in cursor.fetchall()}
+        if "cenario_de_cold_start" not in colunas_rodadas:
+            self.conexao.execute(
+                "ALTER TABLE rodadas ADD COLUMN cenario_de_cold_start TEXT NOT NULL DEFAULT 'moderado'",
+            )
+        if "modelo_preditivo" not in colunas_rodadas:
+            self.conexao.execute(
+                "ALTER TABLE rodadas ADD COLUMN modelo_preditivo TEXT NOT NULL DEFAULT 'random_forest'",
+            )
+
+        cursor = self.conexao.execute("PRAGMA table_info(resultados)")
+        colunas_resultados = {linha["name"] for linha in cursor.fetchall()}
+        novas_colunas_resultados = [
+            ("latencia_p50_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("latencia_p90_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("latencia_p95_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("latencia_p99_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("numero_de_transicoes_frio_quente", "INTEGER NOT NULL DEFAULT 0"),
+            ("tempo_medio_entre_cold_starts_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("tempo_ate_primeiro_cold_start_segundos", "REAL NOT NULL DEFAULT 0.0"),
+            ("maior_sequencia_sem_cold_start", "INTEGER NOT NULL DEFAULT 0"),
+            ("custo_normalizado_por_requisicao", "REAL NOT NULL DEFAULT 0.0"),
+        ]
+        for nome_coluna, tipo in novas_colunas_resultados:
+            if nome_coluna not in colunas_resultados:
+                self.conexao.execute(
+                    f"ALTER TABLE resultados ADD COLUMN {nome_coluna} {tipo}",
+                )
+        self.conexao.commit()
+
     def registrar_rodada(self, configuracao: ConfiguracaoDaRodada, infraestrutura_real: bool = False) -> int:
         cursor = self.conexao.execute(
             """INSERT INTO rodadas
                (semente, estrategia, perfil_de_carga, horas_simuladas,
                 margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
-                identificador_do_trace, infraestrutura_real)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                identificador_do_trace, cenario_de_cold_start, modelo_preditivo,
+                infraestrutura_real)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 configuracao.semente,
                 configuracao.estrategia.value,
@@ -92,6 +140,8 @@ class BancoDeResultados:
                 configuracao.margem_de_conservadorismo,
                 configuracao.tempo_limite_de_suspensao_segundos,
                 configuracao.identificador_do_trace,
+                configuracao.cenario_de_cold_start.value,
+                configuracao.modelo_preditivo.value,
                 infraestrutura_real,
             ),
         )
@@ -126,8 +176,12 @@ class BancoDeResultados:
                (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
                 numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
                 tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
-                percentual_de_cold_starts, acuracia_do_preditor, eventos_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                percentual_de_cold_starts, acuracia_do_preditor,
+                latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
+                numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
+                tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
+                custo_normalizado_por_requisicao, eventos_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 rodada_id,
                 resultado.custo_total,
@@ -141,6 +195,15 @@ class BancoDeResultados:
                 resultado.latencia_maxima_segundos,
                 resultado.percentual_de_cold_starts,
                 resultado.acuracia_do_preditor,
+                resultado.latencia_p50_segundos,
+                resultado.latencia_p90_segundos,
+                resultado.latencia_p95_segundos,
+                resultado.latencia_p99_segundos,
+                resultado.numero_de_transicoes_frio_quente,
+                resultado.tempo_medio_entre_cold_starts_segundos,
+                resultado.tempo_ate_primeiro_cold_start_segundos,
+                resultado.maior_sequencia_sem_cold_start,
+                resultado.custo_normalizado_por_requisicao,
                 eventos_serializados,
             ),
         )
@@ -192,6 +255,7 @@ class BancoDeResultados:
             """SELECT COUNT(*) as quantidade FROM rodadas
                WHERE semente = ? AND estrategia = ? AND perfil_de_carga = ?
                AND tempo_limite_de_suspensao_segundos = ? AND margem_de_conservadorismo = ?
+               AND cenario_de_cold_start = ? AND modelo_preditivo = ?
                AND estado = ?""",
             (
                 configuracao.semente,
@@ -199,6 +263,8 @@ class BancoDeResultados:
                 configuracao.perfil_de_carga.value,
                 configuracao.tempo_limite_de_suspensao_segundos,
                 configuracao.margem_de_conservadorismo,
+                configuracao.cenario_de_cold_start.value,
+                configuracao.modelo_preditivo.value,
                 EstadoDaRodada.CONCLUIDA.value,
             ),
         )

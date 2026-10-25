@@ -108,8 +108,82 @@ class PreditorDeProximaChegada:
         return instante_atual + intervalo_previsto
 
 
-def criar_funcao_de_previsao() -> tuple:
+class PreditorMediaMovel:
+    """Estima o proximo intervalo usando media movel simples dos ultimos N intervalos."""
+
+    def __init__(self, tamanho_da_janela: int = 10):
+        self.tamanho_da_janela = tamanho_da_janela
+
+    def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
+        if len(chegadas) < 3:
+            return None
+        intervalos = [
+            chegadas[i] - chegadas[i - 1]
+            for i in range(1, len(chegadas))
+        ]
+        janela = intervalos[-self.tamanho_da_janela:]
+        media = sum(janela) / len(janela)
+        if media <= 0:
+            return None
+        return instante_atual + media
+
+
+class PreditorRegressaoLinear:
+    """Estima o proximo intervalo ajustando uma reta aos intervalos recentes."""
+
+    def __init__(self, tamanho_da_janela: int = 20):
+        self.tamanho_da_janela = tamanho_da_janela
+
+    def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
+        if len(chegadas) < 4:
+            return None
+        intervalos = [
+            chegadas[i] - chegadas[i - 1]
+            for i in range(1, len(chegadas))
+        ]
+        janela = intervalos[-self.tamanho_da_janela:]
+        if len(janela) < 3:
+            return None
+        indices = np.arange(len(janela), dtype=float)
+        valores = np.array(janela)
+        media_x = np.mean(indices)
+        media_y = np.mean(valores)
+        numerador = np.sum((indices - media_x) * (valores - media_y))
+        denominador = np.sum((indices - media_x) ** 2)
+        if denominador == 0:
+            return instante_atual + media_y
+        inclinacao = numerador / denominador
+        intercepto = media_y - inclinacao * media_x
+        proximo_intervalo = inclinacao * len(janela) + intercepto
+        if proximo_intervalo <= 0:
+            return None
+        return instante_atual + proximo_intervalo
+
+
+def criar_funcao_de_previsao(modelo: str = "random_forest") -> tuple:
     """Retorna uma funcao de previsao e o preditor para uso nas estrategias."""
+    if modelo == "media_movel":
+        preditor = PreditorMediaMovel()
+
+        def funcao_media_movel(
+            historico_de_chegadas: list[float],
+            instante_atual: float,
+        ) -> float | None:
+            return preditor.prever(historico_de_chegadas, instante_atual)
+
+        return funcao_media_movel, preditor
+
+    if modelo == "regressao_linear":
+        preditor = PreditorRegressaoLinear()
+
+        def funcao_regressao_linear(
+            historico_de_chegadas: list[float],
+            instante_atual: float,
+        ) -> float | None:
+            return preditor.prever(historico_de_chegadas, instante_atual)
+
+        return funcao_regressao_linear, preditor
+
     preditor = PreditorDeProximaChegada()
 
     def funcao_de_previsao(

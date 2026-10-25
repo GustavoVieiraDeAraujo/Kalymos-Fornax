@@ -7,10 +7,12 @@ from dataclasses import field, dataclass
 
 @dataclass
 class ConfiguracaoDaGrade:
-    sementes: list[int] = field(default_factory=lambda: list(range(1, 11)))
+    sementes: list[int] = field(default_factory=lambda: list(range(1, 31)))
     horas_simuladas: int = 168
-    tempos_limite_de_suspensao: list[float] = field(default_factory=lambda: [10.0, 60.0, 300.0])
-    margens_de_conservadorismo: list[float] = field(default_factory=lambda: [0.5, 1.0, 2.0])
+    tempos_limite_de_suspensao: list[float] = field(default_factory=lambda: [10.0, 30.0, 60.0, 120.0, 300.0, 600.0])
+    margens_de_conservadorismo: list[float] = field(default_factory=lambda: [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
+    cenarios_de_cold_start: list[str] = field(default_factory=lambda: ["leve", "moderado", "severo"])
+    modelos_preditivos: list[str] = field(default_factory=lambda: ["random_forest", "media_movel", "regressao_linear"])
 
 
 @dataclass
@@ -29,6 +31,7 @@ class ConfiguracaoGeral:
     caminho_do_banco_de_resultados: str = "resultados.db"
     caminho_do_trace_alibaba: str = ""
     nivel_de_log: str = "INFO"
+    numero_de_processos: int = 0
 
 
 def carregar_configuracao(caminho: Path) -> ConfiguracaoGeral:
@@ -48,6 +51,10 @@ def carregar_configuracao(caminho: Path) -> ConfiguracaoGeral:
             grade.tempos_limite_de_suspensao = dados_grade["tempos_limite_de_suspensao"]
         if "margens_de_conservadorismo" in dados_grade:
             grade.margens_de_conservadorismo = dados_grade["margens_de_conservadorismo"]
+        if "cenarios_de_cold_start" in dados_grade:
+            grade.cenarios_de_cold_start = dados_grade["cenarios_de_cold_start"]
+        if "modelos_preditivos" in dados_grade:
+            grade.modelos_preditivos = dados_grade["modelos_preditivos"]
     neon = ConfiguracaoDoNeon()
     if "neon" in dados:
         dados_neon = dados["neon"]
@@ -67,4 +74,5 @@ def carregar_configuracao(caminho: Path) -> ConfiguracaoGeral:
         nivel_de_log=dados.get("nivel_de_log", "INFO"),
         caminho_do_trace_alibaba=dados.get("caminho_do_trace_alibaba", ""),
         caminho_do_banco_de_resultados=dados.get("caminho_do_banco_de_resultados", "resultados.db"),
+        numero_de_processos=dados.get("numero_de_processos", 0),
     )

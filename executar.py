@@ -3,7 +3,12 @@
 import logging
 from pathlib import Path
 
-from motor.modelos import Estrategia, PerfilDeCarga
+from motor.modelos import (
+    Estrategia,
+    PerfilDeCarga,
+    CenarioDeColdStart,
+    ModeloPreditivo,
+)
 from motor.executor import ExecutorDeExperimentos
 from motor.configuracao import carregar_configuracao
 
@@ -26,20 +31,28 @@ def main() -> None:
         logger.info("Progresso: %d/%d (%.1f%%) - rodada %d", atual, total, percentual, rodada_id)
 
     executor.callback_de_progresso = exibir_progresso
+
+    cenarios = [CenarioDeColdStart(valor) for valor in configuracao.grade.cenarios_de_cold_start]
+    modelos = [ModeloPreditivo(valor) for valor in configuracao.grade.modelos_preditivos]
+
     logger.info("Gerando grade experimental...")
     configuracoes = executor.gerar_grade_de_simulacao(
         sementes=configuracao.grade.sementes,
         horas_simuladas=configuracao.grade.horas_simuladas,
         tempos_limite=configuracao.grade.tempos_limite_de_suspensao,
         margens=configuracao.grade.margens_de_conservadorismo,
+        cenarios_de_cold_start=cenarios,
+        modelos_preditivos=modelos,
     )
     logger.info("Total de configuracoes geradas: %d", len(configuracoes))
     registradas = executor.registrar_grade(configuracoes)
     logger.info("Rodadas novas registradas: %d", registradas)
     contagem = executor.banco.contar_por_estado()
     logger.info("Estado atual: %s", contagem)
-    logger.info("Iniciando execucao...")
-    resumo = executor.executar_todas_as_pendentes()
+
+    numero_de_processos = configuracao.numero_de_processos or None
+    logger.info("Iniciando execucao com %s processos...", numero_de_processos or "auto")
+    resumo = executor.executar_todas_as_pendentes(numero_de_processos=numero_de_processos)
     logger.info(
         "Execucao finalizada: %d concluidas, %d falhas, de %d total",
         resumo["concluidas"],

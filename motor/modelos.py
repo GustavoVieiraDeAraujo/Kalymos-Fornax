@@ -18,7 +18,21 @@ class PerfilDeCarga(Enum):
     COMERCIAL = "pico_comercial"
     CONSTANTE = "constante"
     ESPORADICO = "esporadico"
+    NOTURNO = "noturno"
+    RAJADA_PERIODICA = "rajada_periodica"
     TRACE_REAL = "trace_real"
+
+
+class CenarioDeColdStart(Enum):
+    LEVE = "leve"
+    MODERADO = "moderado"
+    SEVERO = "severo"
+
+
+class ModeloPreditivo(Enum):
+    RANDOM_FOREST = "random_forest"
+    MEDIA_MOVEL = "media_movel"
+    REGRESSAO_LINEAR = "regressao_linear"
 
 
 class EstadoDaRodada(Enum):
@@ -26,6 +40,13 @@ class EstadoDaRodada(Enum):
     EXECUTANDO = "executando"
     CONCLUIDA = "concluida"
     FALHA = "falha"
+
+
+FAIXAS_DE_COLD_START = {
+    CenarioDeColdStart.LEVE: (0.1, 0.3),
+    CenarioDeColdStart.MODERADO: (0.3, 0.8),
+    CenarioDeColdStart.SEVERO: (2.0, 5.0),
+}
 
 
 @dataclass
@@ -37,6 +58,8 @@ class ConfiguracaoDaRodada:
     margem_de_conservadorismo: float
     horas_simuladas: int = 168
     identificador_do_trace: str | None = None
+    cenario_de_cold_start: CenarioDeColdStart = CenarioDeColdStart.MODERADO
+    modelo_preditivo: ModeloPreditivo = ModeloPreditivo.RANDOM_FOREST
 
 
 @dataclass
@@ -60,6 +83,15 @@ class ResultadoDaRodada:
     custo_do_banco_ligado: float = 0.0
     custo_da_espera_por_cold_start: float = 0.0
     eventos: list[EventoDeRequisicao] = field(default_factory=list)
+    latencia_p50_segundos: float = 0.0
+    latencia_p90_segundos: float = 0.0
+    latencia_p95_segundos: float = 0.0
+    latencia_p99_segundos: float = 0.0
+    numero_de_transicoes_frio_quente: int = 0
+    tempo_medio_entre_cold_starts_segundos: float = 0.0
+    tempo_ate_primeiro_cold_start_segundos: float = 0.0
+    maior_sequencia_sem_cold_start: int = 0
+    custo_normalizado_por_requisicao: float = 0.0
 
     @property
     def percentual_de_cold_starts(self) -> float:

@@ -5,19 +5,24 @@ import random
 import logging
 from pathlib import Path
 from itertools import product
+from multiprocessing import Pool, cpu_count
 
 from motor.modelos import (
     Estrategia,
     PerfilDeCarga,
+    ModeloPreditivo,
+    CenarioDeColdStart,
     ResultadoDaRodada,
     ConfiguracaoDaRodada,
 )
 from motor.preditor import criar_funcao_de_previsao
 from motor.banco_de_dados import BancoDeResultados
 from motor.perfis_de_carga import (
+    gerar_chegadas_noturno,
     gerar_chegadas_constante,
     gerar_chegadas_esporadico,
     gerar_chegadas_pico_comercial,
+    gerar_chegadas_rajada_periodica,
     carregar_trace_alibaba_pai,
 )
 from motor.estrategias import (
@@ -31,6 +36,95 @@ from motor.estrategias import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str]:
+    """Executa uma rodada em processo separado (para multiprocessing)."""
+    rodada_id, configuracao_dict, caminho_do_trace = argumentos
+    try:
+        configuracao = ConfiguracaoDaRodada(
+            semente=configuracao_dict["semente"],
+            estrategia=Estrategia(configuracao_dict["estrategia"]),
+            perfil_de_carga=PerfilDeCarga(configuracao_dict["perfil_de_carga"]),
+            horas_simuladas=configuracao_dict["horas_simuladas"],
+            margem_de_conservadorismo=configuracao_dict["margem_de_conservadorismo"],
+            tempo_limite_de_suspensao_segundos=configuracao_dict["tempo_limite_de_suspensao_segundos"],
+            identificador_do_trace=configuracao_dict.get("identificador_do_trace"),
+            cenario_de_cold_start=CenarioDeColdStart(configuracao_dict.get("cenario_de_cold_start", "moderado")),
+            modelo_preditivo=ModeloPreditivo(configuracao_dict.get("modelo_preditivo", "random_forest")),
+        )
+        gerador = random.Random(configuracao.semente)
+        chegadas = _gerar_chegadas_standalone(configuracao, gerador, caminho_do_trace)
+        resultado = _executar_estrategia_standalone(configuracao, chegadas, gerador)
+        return (rodada_id, resultado, "")
+    except Exception as erro:
+        return (rodada_id, None, str(erro))
+
+
+def _gerar_chegadas_standalone(
+    configuracao: ConfiguracaoDaRodada,
+    gerador: random.Random,
+    caminho_do_trace: str | None,
+) -> list[float]:
+    if configuracao.perfil_de_carga == PerfilDeCarga.COMERCIAL:
+        return gerar_chegadas_pico_comercial(configuracao.horas_simuladas, gerador)
+    if configuracao.perfil_de_carga == PerfilDeCarga.CONSTANTE:
+        return gerar_chegadas_constante(configuracao.horas_simuladas, gerador)
+    if configuracao.perfil_de_carga == PerfilDeCarga.ESPORADICO:
+        return gerar_chegadas_esporadico(configuracao.horas_simuladas, gerador)
+    if configuracao.perfil_de_carga == PerfilDeCarga.NOTURNO:
+        return gerar_chegadas_noturno(configuracao.horas_simuladas, gerador)
+    if configuracao.perfil_de_carga == PerfilDeCarga.RAJADA_PERIODICA:
+        return gerar_chegadas_rajada_periodica(configuracao.horas_simuladas, gerador)
+    if configuracao.perfil_de_carga == PerfilDeCarga.TRACE_REAL:
+        if caminho_do_trace is None:
+            raise ValueError("Caminho do trace nao configurado")
+        return carregar_trace_alibaba_pai(
+            Path(caminho_do_trace),
+            configuracao.identificador_do_trace or "",
+        )
+    raise ValueError(f"Perfil desconhecido: {configuracao.perfil_de_carga}")
+
+
+def _executar_estrategia_standalone(
+    configuracao: ConfiguracaoDaRodada,
+    chegadas: list[float],
+    gerador: random.Random,
+) -> ResultadoDaRodada:
+    tempo_limite = configuracao.tempo_limite_de_suspensao_segundos
+    cenario = configuracao.cenario_de_cold_start
+    if configuracao.estrategia == Estrategia.E1:
+        return executar_sempre_ligado(chegadas, configuracao.horas_simuladas)
+    if configuracao.estrategia == Estrategia.E2:
+        return executar_scale_to_zero(chegadas, tempo_limite, gerador, cenario)
+    if configuracao.estrategia == Estrategia.E3:
+        return executar_pre_aquecimento_fixo(
+            chegadas, configuracao.horas_simuladas, tempo_limite, gerador,
+            cenario=cenario,
+        )
+    funcao_de_previsao, _ = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
+    antecedencia = configuracao.margem_de_conservadorismo * 0.8
+    if configuracao.estrategia == Estrategia.E4A:
+        return executar_pre_aquecimento_adaptativo(
+            chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
+            cenario=cenario,
+        )
+    if configuracao.estrategia == Estrategia.E4B:
+        return executar_desligamento_ativo(
+            chegadas, tempo_limite, gerador, funcao_de_previsao,
+            cenario=cenario,
+        )
+    if configuracao.estrategia == Estrategia.E4C:
+        return executar_bidirecional(
+            chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
+            cenario=cenario,
+        )
+    if configuracao.estrategia == Estrategia.E5:
+        return executar_sinal_explicito(
+            chegadas, tempo_limite, gerador, antecedencia,
+            cenario=cenario,
+        )
+    raise ValueError(f"Estrategia desconhecida: {configuracao.estrategia}")
 
 
 class ExecutorDeExperimentos:
@@ -53,10 +147,12 @@ class ExecutorDeExperimentos:
         perfis: list[PerfilDeCarga] | None = None,
         tempos_limite: list[float] | None = None,
         margens: list[float] | None = None,
+        cenarios_de_cold_start: list[CenarioDeColdStart] | None = None,
+        modelos_preditivos: list[ModeloPreditivo] | None = None,
     ) -> list[ConfiguracaoDaRodada]:
         """Gera todas as combinacoes da grade experimental."""
         if sementes is None:
-            sementes = list(range(1, 11))
+            sementes = list(range(1, 31))
         if estrategias is None:
             estrategias = list(Estrategia)
         if perfis is None:
@@ -64,24 +160,47 @@ class ExecutorDeExperimentos:
                 PerfilDeCarga.COMERCIAL,
                 PerfilDeCarga.CONSTANTE,
                 PerfilDeCarga.ESPORADICO,
+                PerfilDeCarga.NOTURNO,
+                PerfilDeCarga.RAJADA_PERIODICA,
             ]
         if tempos_limite is None:
-            tempos_limite = [10.0, 60.0, 300.0]
+            tempos_limite = [10.0, 30.0, 60.0, 120.0, 300.0, 600.0]
         if margens is None:
-            margens = [0.5, 1.0, 2.0]
+            margens = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+        if cenarios_de_cold_start is None:
+            cenarios_de_cold_start = list(CenarioDeColdStart)
+        if modelos_preditivos is None:
+            modelos_preditivos = list(ModeloPreditivo)
+
+        estrategias_preditivas = {Estrategia.E4A, Estrategia.E4B, Estrategia.E4C}
         configuracoes = []
-        for semente, estrategia, perfil, tempo_limite, margem in product(
-            sementes, estrategias, perfis, tempos_limite, margens,
+        for semente, estrategia, perfil, tempo_limite, margem, cenario in product(
+            sementes, estrategias, perfis, tempos_limite, margens, cenarios_de_cold_start,
         ):
-            configuracao = ConfiguracaoDaRodada(
-                semente=semente,
-                estrategia=estrategia,
-                perfil_de_carga=perfil,
-                horas_simuladas=horas_simuladas,
-                margem_de_conservadorismo=margem,
-                tempo_limite_de_suspensao_segundos=tempo_limite,
-            )
-            configuracoes.append(configuracao)
+            if estrategia in estrategias_preditivas:
+                for modelo in modelos_preditivos:
+                    configuracao = ConfiguracaoDaRodada(
+                        semente=semente,
+                        estrategia=estrategia,
+                        perfil_de_carga=perfil,
+                        horas_simuladas=horas_simuladas,
+                        margem_de_conservadorismo=margem,
+                        tempo_limite_de_suspensao_segundos=tempo_limite,
+                        cenario_de_cold_start=cenario,
+                        modelo_preditivo=modelo,
+                    )
+                    configuracoes.append(configuracao)
+            else:
+                configuracao = ConfiguracaoDaRodada(
+                    semente=semente,
+                    estrategia=estrategia,
+                    perfil_de_carga=perfil,
+                    horas_simuladas=horas_simuladas,
+                    margem_de_conservadorismo=margem,
+                    tempo_limite_de_suspensao_segundos=tempo_limite,
+                    cenario_de_cold_start=cenario,
+                )
+                configuracoes.append(configuracao)
         return configuracoes
 
     def registrar_grade(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
@@ -103,29 +222,8 @@ class ExecutorDeExperimentos:
         configuracao: ConfiguracaoDaRodada,
         gerador: random.Random,
     ) -> list[float]:
-        if configuracao.perfil_de_carga == PerfilDeCarga.COMERCIAL:
-            return gerar_chegadas_pico_comercial(
-                configuracao.horas_simuladas,
-                gerador,
-            )
-        if configuracao.perfil_de_carga == PerfilDeCarga.CONSTANTE:
-            return gerar_chegadas_constante(
-                configuracao.horas_simuladas,
-                gerador,
-            )
-        if configuracao.perfil_de_carga == PerfilDeCarga.ESPORADICO:
-            return gerar_chegadas_esporadico(
-                configuracao.horas_simuladas,
-                gerador,
-            )
-        if configuracao.perfil_de_carga == PerfilDeCarga.TRACE_REAL:
-            if self.caminho_do_trace is None:
-                raise ValueError("Caminho do trace nao configurado")
-            return carregar_trace_alibaba_pai(
-                self.caminho_do_trace,
-                configuracao.identificador_do_trace or "",
-            )
-        raise ValueError(f"Perfil desconhecido: {configuracao.perfil_de_carga}")
+        caminho = str(self.caminho_do_trace) if self.caminho_do_trace else None
+        return _gerar_chegadas_standalone(configuracao, gerador, caminho)
 
     def _executar_estrategia(
         self,
@@ -133,51 +231,7 @@ class ExecutorDeExperimentos:
         chegadas: list[float],
         gerador: random.Random,
     ) -> ResultadoDaRodada:
-        tempo_limite = configuracao.tempo_limite_de_suspensao_segundos
-        if configuracao.estrategia == Estrategia.E1:
-            return executar_sempre_ligado(chegadas, configuracao.horas_simuladas)
-        if configuracao.estrategia == Estrategia.E2:
-            return executar_scale_to_zero(chegadas, tempo_limite, gerador)
-        if configuracao.estrategia == Estrategia.E3:
-            return executar_pre_aquecimento_fixo(
-                chegadas,
-                configuracao.horas_simuladas,
-                tempo_limite,
-                gerador,
-            )
-        funcao_de_previsao, _ = criar_funcao_de_previsao()
-        antecedencia = configuracao.margem_de_conservadorismo * 0.8
-        if configuracao.estrategia == Estrategia.E4A:
-            return executar_pre_aquecimento_adaptativo(
-                chegadas,
-                tempo_limite,
-                gerador,
-                funcao_de_previsao,
-                antecedencia,
-            )
-        if configuracao.estrategia == Estrategia.E4B:
-            return executar_desligamento_ativo(
-                chegadas,
-                tempo_limite,
-                gerador,
-                funcao_de_previsao,
-            )
-        if configuracao.estrategia == Estrategia.E4C:
-            return executar_bidirecional(
-                chegadas,
-                tempo_limite,
-                gerador,
-                funcao_de_previsao,
-                antecedencia,
-            )
-        if configuracao.estrategia == Estrategia.E5:
-            return executar_sinal_explicito(
-                chegadas,
-                tempo_limite,
-                gerador,
-                antecedencia,
-            )
-        raise ValueError(f"Estrategia desconhecida: {configuracao.estrategia}")
+        return _executar_estrategia_standalone(configuracao, chegadas, gerador)
 
     def executar_rodada(self, rodada_id: int, configuracao_dict: dict) -> ResultadoDaRodada:
         """Executa uma unica rodada e persiste o resultado."""
@@ -189,6 +243,8 @@ class ExecutorDeExperimentos:
             margem_de_conservadorismo=configuracao_dict["margem_de_conservadorismo"],
             tempo_limite_de_suspensao_segundos=configuracao_dict["tempo_limite_de_suspensao_segundos"],
             identificador_do_trace=configuracao_dict.get("identificador_do_trace"),
+            cenario_de_cold_start=CenarioDeColdStart(configuracao_dict.get("cenario_de_cold_start", "moderado")),
+            modelo_preditivo=ModeloPreditivo(configuracao_dict.get("modelo_preditivo", "random_forest")),
         )
         self.banco.marcar_como_executando(rodada_id)
         gerador = random.Random(configuracao.semente)
@@ -226,7 +282,57 @@ class ExecutorDeExperimentos:
         assert resultado.numero_de_requisicoes >= 0
         assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
 
-    def executar_todas_as_pendentes(self) -> dict[str, int]:
+    def executar_todas_as_pendentes(self, numero_de_processos: int | None = None) -> dict[str, int]:
+        """Executa todas as rodadas pendentes e com falha, usando multiprocessing."""
+        rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
+        rodadas_com_falha = self.banco.buscar_rodadas_com_falha()
+        todas_as_rodadas = rodadas_pendentes + rodadas_com_falha
+        total = len(todas_as_rodadas)
+        if total == 0:
+            return {"total": 0, "concluidas": 0, "falhas": 0}
+
+        if numero_de_processos is None:
+            numero_de_processos = max(1, cpu_count() - 1)
+
+        caminho_trace = str(self.caminho_do_trace) if self.caminho_do_trace else None
+        argumentos = [
+            (rodada["id"], dict(rodada), caminho_trace)
+            for rodada in todas_as_rodadas
+        ]
+
+        concluidas = 0
+        falhas = 0
+
+        caminho_banco = self.banco.caminho
+        self.banco.fechar()
+
+        with Pool(processes=numero_de_processos) as pool:
+            for indice, (rodada_id, resultado, erro) in enumerate(
+                pool.imap_unordered(_executar_rodada_isolada, argumentos),
+            ):
+                banco_temp = BancoDeResultados(caminho_banco)
+                if resultado is not None:
+                    try:
+                        banco_temp.salvar_resultado(rodada_id, resultado)
+                        concluidas += 1
+                    except Exception as erro_salvamento:
+                        banco_temp.marcar_como_falha(rodada_id, str(erro_salvamento))
+                        falhas += 1
+                else:
+                    banco_temp.marcar_como_falha(rodada_id, erro)
+                    falhas += 1
+                banco_temp.fechar()
+                if self.callback_de_progresso:
+                    self.callback_de_progresso(indice + 1, total, rodada_id)
+
+        self.banco = BancoDeResultados(caminho_banco)
+        return {
+            "total": total,
+            "concluidas": concluidas,
+            "falhas": falhas,
+        }
+
+    def executar_todas_sequencialmente(self) -> dict[str, int]:
         """Executa sequencialmente todas as rodadas pendentes e com falha."""
         rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
         rodadas_com_falha = self.banco.buscar_rodadas_com_falha()

@@ -16,7 +16,7 @@ def teste_configuracao_padrao_sem_arquivo():
     config = carregar_configuracao(caminho)
     assert isinstance(config, ConfiguracaoGeral)
     assert config.nivel_de_log == "INFO"
-    assert len(config.grade.sementes) == 10
+    assert len(config.grade.sementes) == 30
 
 
 def teste_configuracao_com_arquivo_vazio():
@@ -90,16 +90,18 @@ neon:
     config = carregar_configuracao(caminho)
     assert config.neon.host == "192.168.1.1"
     assert config.neon.porta == 55432
-    assert len(config.grade.sementes) == 10
+    assert len(config.grade.sementes) == 30
     caminho.unlink()
 
 
 def teste_dataclass_grade_valores_padrao():
     grade = ConfiguracaoDaGrade()
-    assert len(grade.sementes) == 10
+    assert len(grade.sementes) == 30
     assert grade.horas_simuladas == 168
-    assert len(grade.tempos_limite_de_suspensao) == 3
-    assert len(grade.margens_de_conservadorismo) == 3
+    assert len(grade.tempos_limite_de_suspensao) == 6
+    assert len(grade.margens_de_conservadorismo) == 7
+    assert len(grade.cenarios_de_cold_start) == 3
+    assert len(grade.modelos_preditivos) == 3
 
 
 def teste_dataclass_neon_valores_padrao():

@@ -1,16 +1,26 @@
 """Implementacao unificada das sete estrategias de gerenciamento de cold start."""
 
 import random
+import numpy as np
 from typing import Callable
 
-from motor.modelos import ResultadoDaRodada, EventoDeRequisicao
+from motor.modelos import (
+    ResultadoDaRodada,
+    EventoDeRequisicao,
+    CenarioDeColdStart,
+    FAIXAS_DE_COLD_START,
+)
 
 
 CUSTO_POR_SEGUNDO_ATIVO = 1.0
 CUSTO_DA_ESPERA_POR_SEGUNDO = 20.0 * CUSTO_POR_SEGUNDO_ATIVO
 
 
-def _sortear_cold_start(gerador: random.Random, minimo: float = 0.3, maximo: float = 0.8) -> float:
+def _sortear_cold_start(
+    gerador: random.Random,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
+) -> float:
+    minimo, maximo = FAIXAS_DE_COLD_START[cenario]
     return gerador.uniform(minimo, maximo)
 
 
@@ -33,6 +43,73 @@ def _mesclar_janelas_de_atividade(janelas: list[tuple[float, float]]) -> float:
     return tempo_total
 
 
+def _calcular_metricas_derivadas(eventos: list[EventoDeRequisicao]) -> dict:
+    """Calcula percentis, transicoes e sequencias a partir dos eventos."""
+    latencias_de_cold_start = [
+        evento.latencia_cold_start_segundos
+        for evento in eventos
+        if evento.houve_cold_start
+    ]
+    if latencias_de_cold_start:
+        array_latencias = np.array(latencias_de_cold_start)
+        percentil_50 = float(np.percentile(array_latencias, 50))
+        percentil_90 = float(np.percentile(array_latencias, 90))
+        percentil_95 = float(np.percentile(array_latencias, 95))
+        percentil_99 = float(np.percentile(array_latencias, 99))
+    else:
+        percentil_50 = 0.0
+        percentil_90 = 0.0
+        percentil_95 = 0.0
+        percentil_99 = 0.0
+
+    transicoes_frio_quente = 0
+    for indice in range(1, len(eventos)):
+        anterior_frio = eventos[indice - 1].houve_cold_start
+        atual_quente = not eventos[indice].houve_cold_start
+        if anterior_frio and atual_quente:
+            transicoes_frio_quente += 1
+
+    instantes_de_cold_start = [
+        evento.instante_segundos
+        for evento in eventos
+        if evento.houve_cold_start
+    ]
+    if len(instantes_de_cold_start) >= 2:
+        intervalos = [
+            instantes_de_cold_start[i] - instantes_de_cold_start[i - 1]
+            for i in range(1, len(instantes_de_cold_start))
+        ]
+        tempo_medio_entre_cold_starts = sum(intervalos) / len(intervalos)
+    else:
+        tempo_medio_entre_cold_starts = 0.0
+
+    tempo_ate_primeiro_cold_start = 0.0
+    for evento in eventos:
+        if evento.houve_cold_start:
+            tempo_ate_primeiro_cold_start = evento.instante_segundos
+            break
+
+    sequencia_atual = 0
+    maior_sequencia = 0
+    for evento in eventos:
+        if not evento.houve_cold_start:
+            sequencia_atual += 1
+            maior_sequencia = max(maior_sequencia, sequencia_atual)
+        else:
+            sequencia_atual = 0
+
+    return {
+        "latencia_p50_segundos": percentil_50,
+        "latencia_p90_segundos": percentil_90,
+        "latencia_p95_segundos": percentil_95,
+        "latencia_p99_segundos": percentil_99,
+        "numero_de_transicoes_frio_quente": transicoes_frio_quente,
+        "tempo_medio_entre_cold_starts_segundos": tempo_medio_entre_cold_starts,
+        "tempo_ate_primeiro_cold_start_segundos": tempo_ate_primeiro_cold_start,
+        "maior_sequencia_sem_cold_start": maior_sequencia,
+    }
+
+
 def _construir_resultado(
     eventos: list[EventoDeRequisicao],
     tempo_total_ativo_segundos: float,
@@ -43,18 +120,34 @@ def _construir_resultado(
     latencias = [evento.latencia_cold_start_segundos for evento in eventos if evento.houve_cold_start]
     custo_do_banco_ligado = tempo_total_ativo_segundos * CUSTO_POR_SEGUNDO_ATIVO
     custo_da_espera = tempo_total_de_espera * CUSTO_DA_ESPERA_POR_SEGUNDO
+    custo_total = custo_do_banco_ligado + custo_da_espera
+    numero_de_requisicoes = len(eventos)
+
+    metricas = _calcular_metricas_derivadas(eventos)
+
+    custo_normalizado = (custo_total / numero_de_requisicoes) if numero_de_requisicoes > 0 else 0.0
+
     return ResultadoDaRodada(
         eventos=eventos,
         custo_do_banco_ligado=custo_do_banco_ligado,
         custo_da_espera_por_cold_start=custo_da_espera,
-        custo_total=custo_do_banco_ligado + custo_da_espera,
+        custo_total=custo_total,
         numero_de_cold_starts=numero_de_cold_starts,
-        numero_de_requisicoes=len(eventos),
+        numero_de_requisicoes=numero_de_requisicoes,
         tempo_total_ativo_segundos=tempo_total_ativo_segundos,
         tempo_total_de_espera_segundos=tempo_total_de_espera,
         acuracia_do_preditor=acuracia_do_preditor,
         latencia_maxima_segundos=max(latencias) if latencias else 0.0,
-        latencia_media_segundos=(tempo_total_de_espera / len(eventos)) if eventos else 0.0,
+        latencia_media_segundos=(tempo_total_de_espera / numero_de_requisicoes) if numero_de_requisicoes > 0 else 0.0,
+        latencia_p50_segundos=metricas["latencia_p50_segundos"],
+        latencia_p90_segundos=metricas["latencia_p90_segundos"],
+        latencia_p95_segundos=metricas["latencia_p95_segundos"],
+        latencia_p99_segundos=metricas["latencia_p99_segundos"],
+        numero_de_transicoes_frio_quente=metricas["numero_de_transicoes_frio_quente"],
+        tempo_medio_entre_cold_starts_segundos=metricas["tempo_medio_entre_cold_starts_segundos"],
+        tempo_ate_primeiro_cold_start_segundos=metricas["tempo_ate_primeiro_cold_start_segundos"],
+        maior_sequencia_sem_cold_start=metricas["maior_sequencia_sem_cold_start"],
+        custo_normalizado_por_requisicao=custo_normalizado,
     )
 
 
@@ -79,6 +172,7 @@ def executar_scale_to_zero(
     chegadas: list[float],
     tempo_limite_de_suspensao: float,
     gerador: random.Random,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E2: banco desliga apos timeout de inatividade, religa sob demanda."""
     eventos = []
@@ -91,7 +185,7 @@ def executar_scale_to_zero(
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,
@@ -112,6 +206,7 @@ def executar_pre_aquecimento_fixo(
     tempo_limite_de_suspensao: float,
     gerador: random.Random,
     janelas_fixas: tuple[tuple[float, float], ...] = ((8.9167, 18.0),),
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E3: banco ligado em horarios fixos predefinidos, reativo fora deles."""
     total_segundos = horas_simuladas * 3600
@@ -145,7 +240,7 @@ def executar_pre_aquecimento_fixo(
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,
@@ -167,6 +262,7 @@ def executar_pre_aquecimento_adaptativo(
     gerador: random.Random,
     funcao_de_previsao: Callable[[list[float], float], float | None],
     antecedencia_do_pre_aquecimento: float = 0.8,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E4a: preditor estima proxima chegada e pre-aquece o banco antes."""
     eventos = []
@@ -175,14 +271,14 @@ def executar_pre_aquecimento_adaptativo(
     historico_de_chegadas: list[float] = []
     previsoes_corretas = 0
     previsoes_totais = 0
-    for instante in chegadas:
+    for indice, instante in enumerate(chegadas):
         if instante <= ativo_ate:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,
@@ -197,6 +293,11 @@ def executar_pre_aquecimento_adaptativo(
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None:
             previsoes_totais += 1
+            if indice + 1 < len(chegadas):
+                proxima_real = chegadas[indice + 1]
+                erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
+                if erro_relativo < 0.3:
+                    previsoes_corretas += 1
             inicio_do_pre_aquecimento = proxima_chegada_prevista - antecedencia_do_pre_aquecimento
             if inicio_do_pre_aquecimento > ativo_ate:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
@@ -211,21 +312,23 @@ def executar_desligamento_ativo(
     tempo_limite_de_suspensao: float,
     gerador: random.Random,
     funcao_de_previsao: Callable[[list[float], float], float | None],
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E4b: preditor estima gap longo e desliga o banco antes do timeout."""
     eventos = []
     ativo_ate = -1e18
     janelas: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
+    previsoes_corretas = 0
     previsoes_totais = 0
-    for instante in chegadas:
+    for indice, instante in enumerate(chegadas):
         if instante <= ativo_ate:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,
@@ -240,6 +343,11 @@ def executar_desligamento_ativo(
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None:
             previsoes_totais += 1
+            if indice + 1 < len(chegadas):
+                proxima_real = chegadas[indice + 1]
+                erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
+                if erro_relativo < 0.3:
+                    previsoes_corretas += 1
             intervalo_previsto = proxima_chegada_prevista - instante
             if intervalo_previsto > tempo_limite_de_suspensao * 2:
                 desligamento_antecipado = instante + 1.0
@@ -247,7 +355,7 @@ def executar_desligamento_ativo(
                     janelas[-1] = (instante, desligamento_antecipado)
                     ativo_ate = desligamento_antecipado
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = None
+    acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
 
 
@@ -257,21 +365,23 @@ def executar_bidirecional(
     gerador: random.Random,
     funcao_de_previsao: Callable[[list[float], float], float | None],
     antecedencia_do_pre_aquecimento: float = 0.8,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E4c: combina pre-aquecimento adaptativo (E4a) com desligamento ativo (E4b)."""
     eventos = []
     ativo_ate = -1e18
     janelas: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
+    previsoes_corretas = 0
     previsoes_totais = 0
-    for instante in chegadas:
+    for indice, instante in enumerate(chegadas):
         if instante <= ativo_ate:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,
@@ -286,6 +396,11 @@ def executar_bidirecional(
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None:
             previsoes_totais += 1
+            if indice + 1 < len(chegadas):
+                proxima_real = chegadas[indice + 1]
+                erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
+                if erro_relativo < 0.3:
+                    previsoes_corretas += 1
             intervalo_previsto = proxima_chegada_prevista - instante
             if intervalo_previsto > tempo_limite_de_suspensao * 2:
                 desligamento_antecipado = instante + 1.0
@@ -298,7 +413,7 @@ def executar_bidirecional(
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
                 ativo_ate = fim_do_pre_aquecimento
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = None
+    acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
 
 
@@ -310,6 +425,7 @@ def executar_sinal_explicito(
     desvio_do_ruido_segundos: float = 0.0,
     probabilidade_de_falha_do_sinal: float = 0.0,
     gerador_de_ruido: random.Random | None = None,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E5: usa informacao externa conhecida de antemao (oraculo com ruido opcional)."""
     eventos = []
@@ -323,7 +439,7 @@ def executar_sinal_explicito(
                 banco_estava_ativo=True,
             )
         else:
-            latencia = _sortear_cold_start(gerador)
+            latencia = _sortear_cold_start(gerador, cenario)
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 houve_cold_start=True,

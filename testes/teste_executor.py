@@ -3,7 +3,12 @@
 import tempfile
 from pathlib import Path
 
-from motor.modelos import Estrategia, PerfilDeCarga
+from motor.modelos import (
+    Estrategia,
+    PerfilDeCarga,
+    CenarioDeColdStart,
+    ModeloPreditivo,
+)
 from motor.executor import ExecutorDeExperimentos
 
 
@@ -15,7 +20,11 @@ def _criar_executor():
 def teste_gerar_grade_padrao():
     executor = _criar_executor()
     configuracoes = executor.gerar_grade_de_simulacao()
-    esperado = 10 * 7 * 3 * 3 * 3
+    estrategias_preditivas = 3
+    estrategias_nao_preditivas = 4
+    modelos = 3
+    combinacoes_base = 30 * 5 * 6 * 7 * 3
+    esperado = combinacoes_base * (estrategias_nao_preditivas + estrategias_preditivas * modelos)
     assert len(configuracoes) == esperado
     executor.fechar()
 
@@ -28,8 +37,10 @@ def teste_gerar_grade_personalizada():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
     )
-    assert len(configuracoes) == 2 * 2 * 1 * 1 * 1
+    assert len(configuracoes) == 2 * 2 * 1 * 1 * 1 * 1
     executor.fechar()
 
 
@@ -41,6 +52,8 @@ def teste_registrar_grade_pula_duplicatas():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
     )
     primeira = executor.registrar_grade(configuracoes)
     segunda = executor.registrar_grade(configuracoes)
@@ -57,6 +70,8 @@ def teste_executar_rodada_e1():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -74,6 +89,8 @@ def teste_executar_rodada_e2():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -92,6 +109,8 @@ def teste_executar_todas_as_pendentes():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -109,6 +128,8 @@ def teste_executar_rodada_e3():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -127,6 +148,8 @@ def teste_executar_rodada_e4a():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -144,6 +167,8 @@ def teste_executar_rodada_e4b():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -162,6 +187,8 @@ def teste_executar_rodada_e4c():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -180,6 +207,8 @@ def teste_executar_rodada_e5():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -197,6 +226,8 @@ def teste_executar_com_perfil_constante():
         perfis=[PerfilDeCarga.CONSTANTE],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -214,6 +245,8 @@ def teste_executar_com_perfil_esporadico():
         perfis=[PerfilDeCarga.ESPORADICO],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -233,6 +266,8 @@ def teste_callback_de_progresso():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -251,6 +286,8 @@ def teste_executar_rodadas_com_falha_retenta():
         perfis=[PerfilDeCarga.COMERCIAL],
         tempos_limite=[60.0],
         margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
         horas_simuladas=24,
     )
     executor.registrar_grade(configuracoes)
@@ -259,4 +296,124 @@ def teste_executar_rodadas_com_falha_retenta():
     executor.banco.marcar_como_falha(pendentes[0]["id"], "erro simulado")
     resumo = executor.executar_todas_as_pendentes()
     assert resumo["concluidas"] == 1
+    executor.fechar()
+
+
+def teste_executar_com_perfil_noturno():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.NOTURNO],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_executar_com_perfil_rajada_periodica():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.RAJADA_PERIODICA],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_executar_com_cenario_severo():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.SEVERO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.latencia_p95_segundos >= 2.0
+    executor.fechar()
+
+
+def teste_executar_com_modelo_media_movel():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E4A],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.MEDIA_MOVEL],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_executar_com_modelo_regressao_linear():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E4C],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.REGRESSAO_LINEAR],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.numero_de_requisicoes > 0
+    executor.fechar()
+
+
+def teste_metricas_derivadas_presentes():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E2],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    resultado = executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    assert resultado.latencia_p50_segundos >= 0
+    assert resultado.latencia_p90_segundos >= resultado.latencia_p50_segundos
+    assert resultado.latencia_p95_segundos >= resultado.latencia_p90_segundos
+    assert resultado.latencia_p99_segundos >= resultado.latencia_p95_segundos
+    assert resultado.numero_de_transicoes_frio_quente >= 0
+    assert resultado.maior_sequencia_sem_cold_start >= 0
+    assert resultado.custo_normalizado_por_requisicao > 0
     executor.fechar()

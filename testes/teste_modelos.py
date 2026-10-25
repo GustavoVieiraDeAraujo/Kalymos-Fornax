@@ -4,9 +4,12 @@ from motor.modelos import (
     Estrategia,
     PerfilDeCarga,
     EstadoDaRodada,
+    CenarioDeColdStart,
+    ModeloPreditivo,
     ResultadoDaRodada,
     EventoDeRequisicao,
     ConfiguracaoDaRodada,
+    FAIXAS_DE_COLD_START,
 )
 
 
@@ -14,12 +17,27 @@ def teste_estrategia_possui_sete_valores():
     assert len(Estrategia) == 7
 
 
-def teste_perfil_de_carga_possui_quatro_valores():
-    assert len(PerfilDeCarga) == 4
+def teste_perfil_de_carga_possui_seis_valores():
+    assert len(PerfilDeCarga) == 6
 
 
 def teste_estado_da_rodada_possui_quatro_valores():
     assert len(EstadoDaRodada) == 4
+
+
+def teste_cenario_de_cold_start_possui_tres_valores():
+    assert len(CenarioDeColdStart) == 3
+
+
+def teste_modelo_preditivo_possui_tres_valores():
+    assert len(ModeloPreditivo) == 3
+
+
+def teste_faixas_de_cold_start_coerentes():
+    for cenario in CenarioDeColdStart:
+        minimo, maximo = FAIXAS_DE_COLD_START[cenario]
+        assert minimo < maximo
+        assert minimo > 0
 
 
 def teste_configuracao_da_rodada_valores_padrao():
@@ -32,6 +50,8 @@ def teste_configuracao_da_rodada_valores_padrao():
     )
     assert configuracao.horas_simuladas == 168
     assert configuracao.identificador_do_trace is None
+    assert configuracao.cenario_de_cold_start == CenarioDeColdStart.MODERADO
+    assert configuracao.modelo_preditivo == ModeloPreditivo.RANDOM_FOREST
 
 
 def teste_resultado_percentual_de_cold_starts_sem_requisicoes():
