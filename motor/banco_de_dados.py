@@ -24,7 +24,7 @@ class BancoDeResultados:
 
     def __init__(self, caminho: Path = CAMINHO_PADRAO):
         self.caminho = caminho
-        self.conexao = sqlite3.connect(str(caminho))
+        self.conexao = sqlite3.connect(str(caminho), timeout=30)
         self.conexao.row_factory = sqlite3.Row
         self._criar_tabelas()
         self._migrar_se_necessario()
