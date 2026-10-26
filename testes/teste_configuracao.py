@@ -41,9 +41,13 @@ neon:
   banco: "teste"
   usuario: "admin"
   caminho: "/usr/local/neon"
+banco_de_resultados:
+  host: "10.0.0.2"
+  porta: 5433
+  banco: "meus_resultados"
+  usuario: "meu_usuario"
 nivel_de_log: "DEBUG"
 caminho_do_trace_alibaba: "/dados/trace.csv"
-caminho_do_banco_de_resultados: "meus_resultados.db"
 """
     with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w", delete=False) as arq:
         arq.write(conteudo)
@@ -60,7 +64,10 @@ caminho_do_banco_de_resultados: "meus_resultados.db"
     assert config.neon.caminho == "/usr/local/neon"
     assert config.nivel_de_log == "DEBUG"
     assert config.caminho_do_trace_alibaba == "/dados/trace.csv"
-    assert config.caminho_do_banco_de_resultados == "meus_resultados.db"
+    assert config.banco_de_resultados.host == "10.0.0.2"
+    assert config.banco_de_resultados.porta == 5433
+    assert config.banco_de_resultados.banco == "meus_resultados"
+    assert config.banco_de_resultados.usuario == "meu_usuario"
     caminho.unlink()
 
 
@@ -114,6 +121,21 @@ def teste_dataclass_neon_valores_padrao():
 
 def teste_dataclass_geral_valores_padrao():
     geral = ConfiguracaoGeral()
-    assert geral.caminho_do_banco_de_resultados == "resultados.db"
+    assert geral.banco_de_resultados.host == "localhost"
+    assert geral.banco_de_resultados.banco == "coldstart"
     assert geral.caminho_do_trace_alibaba == ""
     assert geral.nivel_de_log == "INFO"
+
+
+def teste_configuracao_parcial_somente_banco_de_resultados():
+    conteudo = """
+banco_de_resultados:
+  host: "db.interno"
+"""
+    with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w", delete=False) as arq:
+        arq.write(conteudo)
+        caminho = Path(arq.name)
+    config = carregar_configuracao(caminho)
+    assert config.banco_de_resultados.host == "db.interno"
+    assert config.banco_de_resultados.porta == 5432
+    caminho.unlink()

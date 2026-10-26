@@ -25,10 +25,18 @@ class ConfiguracaoDoNeon:
 
 
 @dataclass
+class ConfiguracaoDoBancoDeResultados:
+    host: str = "localhost"
+    porta: int = 5432
+    banco: str = "coldstart"
+    usuario: str = "coldstart"
+
+
+@dataclass
 class ConfiguracaoGeral:
     grade: ConfiguracaoDaGrade = field(default_factory=ConfiguracaoDaGrade)
     neon: ConfiguracaoDoNeon = field(default_factory=ConfiguracaoDoNeon)
-    caminho_do_banco_de_resultados: str = "resultados.db"
+    banco_de_resultados: ConfiguracaoDoBancoDeResultados = field(default_factory=ConfiguracaoDoBancoDeResultados)
     caminho_do_trace_alibaba: str = ""
     nivel_de_log: str = "INFO"
     numero_de_processos: int = 0
@@ -68,11 +76,22 @@ def carregar_configuracao(caminho: Path) -> ConfiguracaoGeral:
             neon.usuario = dados_neon["usuario"]
         if "caminho" in dados_neon:
             neon.caminho = dados_neon["caminho"]
+    banco_de_resultados = ConfiguracaoDoBancoDeResultados()
+    if "banco_de_resultados" in dados:
+        dados_banco = dados["banco_de_resultados"]
+        if "host" in dados_banco:
+            banco_de_resultados.host = dados_banco["host"]
+        if "porta" in dados_banco:
+            banco_de_resultados.porta = dados_banco["porta"]
+        if "banco" in dados_banco:
+            banco_de_resultados.banco = dados_banco["banco"]
+        if "usuario" in dados_banco:
+            banco_de_resultados.usuario = dados_banco["usuario"]
     return ConfiguracaoGeral(
         grade=grade,
         neon=neon,
+        banco_de_resultados=banco_de_resultados,
         nivel_de_log=dados.get("nivel_de_log", "INFO"),
         caminho_do_trace_alibaba=dados.get("caminho_do_trace_alibaba", ""),
-        caminho_do_banco_de_resultados=dados.get("caminho_do_banco_de_resultados", "resultados.db"),
         numero_de_processos=dados.get("numero_de_processos", 0),
     )

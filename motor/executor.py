@@ -132,11 +132,14 @@ class ExecutorDeExperimentos:
 
     def __init__(
         self,
-        caminho_do_banco: Path = Path("resultados.db"),
+        host_do_banco: str = "localhost",
+        porta_do_banco: int = 5432,
+        nome_do_banco: str = "coldstart",
+        usuario_do_banco: str = "coldstart",
         caminho_do_trace: Path | None = None,
     ):
         self.caminho_do_trace = caminho_do_trace
-        self.banco = BancoDeResultados(caminho_do_banco)
+        self.banco = BancoDeResultados(host_do_banco, porta_do_banco, nome_do_banco, usuario_do_banco)
         self.callback_de_progresso = None
 
     def gerar_grade_de_simulacao(
@@ -304,29 +307,29 @@ class ExecutorDeExperimentos:
         concluidas = 0
         falhas = 0
 
-        caminho_banco = self.banco.caminho
+        parametros = self.banco.parametros_de_conexao
         self.banco.fechar()
 
+        banco_de_escrita = BancoDeResultados(**parametros)
         with Pool(processes=numero_de_processos) as pool:
             for indice, (rodada_id, resultado, erro) in enumerate(
                 pool.imap_unordered(_executar_rodada_isolada, argumentos),
             ):
-                banco_temp = BancoDeResultados(caminho_banco)
                 if resultado is not None:
                     try:
-                        banco_temp.salvar_resultado(rodada_id, resultado)
+                        banco_de_escrita.salvar_resultado(rodada_id, resultado)
                         concluidas += 1
                     except Exception as erro_salvamento:
-                        banco_temp.marcar_como_falha(rodada_id, str(erro_salvamento))
+                        banco_de_escrita.marcar_como_falha(rodada_id, str(erro_salvamento))
                         falhas += 1
                 else:
-                    banco_temp.marcar_como_falha(rodada_id, erro)
+                    banco_de_escrita.marcar_como_falha(rodada_id, erro)
                     falhas += 1
-                banco_temp.fechar()
                 if self.callback_de_progresso:
                     self.callback_de_progresso(indice + 1, total, rodada_id)
+        banco_de_escrita.fechar()
 
-        self.banco = BancoDeResultados(caminho_banco)
+        self.banco = BancoDeResultados(**parametros)
         return {
             "total": total,
             "concluidas": concluidas,

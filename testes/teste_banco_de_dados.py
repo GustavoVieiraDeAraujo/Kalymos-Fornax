@@ -1,7 +1,6 @@
-"""Testes para a persistencia em SQLite."""
+"""Testes para a persistencia em PostgreSQL."""
 
-import tempfile
-from pathlib import Path
+import os
 
 from motor.modelos import (
     Estrategia,
@@ -11,10 +10,18 @@ from motor.modelos import (
 )
 from motor.banco_de_dados import BancoDeResultados
 
+HOST_DE_TESTE = os.environ.get("TCC_PG_HOST_TESTE", "localhost")
+PORTA_DE_TESTE = int(os.environ.get("TCC_PG_PORTA_TESTE", "5555"))
+BANCO_DE_TESTE = os.environ.get("TCC_PG_BANCO_TESTE", "coldstart_teste")
+USUARIO_DE_TESTE = os.environ.get("TCC_PG_USUARIO_TESTE", "coldstart")
+
 
 def _criar_banco_temporario():
-    arquivo = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-    return BancoDeResultados(Path(arquivo.name))
+    banco = BancoDeResultados(HOST_DE_TESTE, PORTA_DE_TESTE, BANCO_DE_TESTE, USUARIO_DE_TESTE)
+    with banco.conexao.cursor() as cursor:
+        cursor.execute("TRUNCATE rodadas, resultados, heartbeats RESTART IDENTITY CASCADE")
+    banco.conexao.commit()
+    return banco
 
 
 def _configuracao_padrao():

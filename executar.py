@@ -22,7 +22,10 @@ def main() -> None:
     logger = logging.getLogger("executar")
     caminho_do_trace = Path(configuracao.caminho_do_trace_alibaba) if configuracao.caminho_do_trace_alibaba else None
     executor = ExecutorDeExperimentos(
-        caminho_do_banco=Path(configuracao.caminho_do_banco_de_resultados),
+        host_do_banco=configuracao.banco_de_resultados.host,
+        porta_do_banco=configuracao.banco_de_resultados.porta,
+        nome_do_banco=configuracao.banco_de_resultados.banco,
+        usuario_do_banco=configuracao.banco_de_resultados.usuario,
         caminho_do_trace=caminho_do_trace,
     )
 

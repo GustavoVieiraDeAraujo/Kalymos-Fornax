@@ -1,7 +1,6 @@
 """Testes para o executor de experimentos."""
 
-import tempfile
-from pathlib import Path
+import os
 
 from motor.modelos import (
     Estrategia,
@@ -11,10 +10,18 @@ from motor.modelos import (
 )
 from motor.executor import ExecutorDeExperimentos
 
+HOST_DE_TESTE = os.environ.get("TCC_PG_HOST_TESTE", "localhost")
+PORTA_DE_TESTE = int(os.environ.get("TCC_PG_PORTA_TESTE", "5555"))
+BANCO_DE_TESTE = os.environ.get("TCC_PG_BANCO_TESTE", "coldstart_teste")
+USUARIO_DE_TESTE = os.environ.get("TCC_PG_USUARIO_TESTE", "coldstart")
+
 
 def _criar_executor():
-    arquivo = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-    return ExecutorDeExperimentos(caminho_do_banco=Path(arquivo.name))
+    executor = ExecutorDeExperimentos(HOST_DE_TESTE, PORTA_DE_TESTE, BANCO_DE_TESTE, USUARIO_DE_TESTE)
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute("TRUNCATE rodadas, resultados, heartbeats RESTART IDENTITY CASCADE")
+    executor.banco.conexao.commit()
+    return executor
 
 
 def teste_gerar_grade_padrao():

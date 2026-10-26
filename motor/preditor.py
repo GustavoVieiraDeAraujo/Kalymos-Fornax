@@ -102,7 +102,7 @@ class PreditorDeProximaChegada:
             if not self.modelo_treinado:
                 return None
         vetor = self._extrair_features(intervalos, len(intervalos) - 1)
-        intervalo_previsto = self.modelo.predict([vetor])[0]
+        intervalo_previsto = float(self.modelo.predict([vetor])[0])
         if intervalo_previsto <= 0:
             return None
         return instante_atual + intervalo_previsto
@@ -146,13 +146,13 @@ class PreditorRegressaoLinear:
             return None
         indices = np.arange(len(janela), dtype=float)
         valores = np.array(janela)
-        media_x = np.mean(indices)
-        media_y = np.mean(valores)
+        media_x = float(np.mean(indices))
+        media_y = float(np.mean(valores))
         numerador = np.sum((indices - media_x) * (valores - media_y))
         denominador = np.sum((indices - media_x) ** 2)
         if denominador == 0:
             return instante_atual + media_y
-        inclinacao = numerador / denominador
+        inclinacao = float(numerador / denominador)
         intercepto = media_y - inclinacao * media_x
         proximo_intervalo = inclinacao * len(janela) + intercepto
         if proximo_intervalo <= 0:
