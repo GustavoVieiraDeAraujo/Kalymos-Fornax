@@ -58,7 +58,8 @@ def teste_registrar_grade_pula_duplicatas():
     primeira = executor.registrar_grade(configuracoes)
     segunda = executor.registrar_grade(configuracoes)
     assert primeira == 1
-    assert segunda == 1
+    assert segunda == 0
+    assert executor.banco.contar_por_estado() == {"pendente": 1}
     executor.fechar()
 
 

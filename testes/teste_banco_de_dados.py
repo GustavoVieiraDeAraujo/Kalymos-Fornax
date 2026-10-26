@@ -83,6 +83,39 @@ def teste_verificar_rodada_ja_existe():
     banco.fechar()
 
 
+def teste_verificar_rodada_ja_existe_detecta_pendente():
+    banco = _criar_banco_temporario()
+    configuracao = _configuracao_padrao()
+    banco.registrar_rodada(configuracao)
+    assert banco.verificar_rodada_ja_existe(configuracao) is True
+    banco.fechar()
+
+
+def teste_verificar_rodada_ja_existe_detecta_em_execucao():
+    banco = _criar_banco_temporario()
+    configuracao = _configuracao_padrao()
+    rodada_id = banco.registrar_rodada(configuracao)
+    banco.marcar_como_executando(rodada_id)
+    assert banco.verificar_rodada_ja_existe(configuracao) is True
+    banco.fechar()
+
+
+def teste_verificar_rodada_ja_existe_detecta_falha():
+    banco = _criar_banco_temporario()
+    configuracao = _configuracao_padrao()
+    rodada_id = banco.registrar_rodada(configuracao)
+    banco.marcar_como_falha(rodada_id, "erro de teste")
+    assert banco.verificar_rodada_ja_existe(configuracao) is True
+    banco.fechar()
+
+
+def teste_verificar_rodada_ja_existe_retorna_falso_quando_nao_existe():
+    banco = _criar_banco_temporario()
+    configuracao = _configuracao_padrao()
+    assert banco.verificar_rodada_ja_existe(configuracao) is False
+    banco.fechar()
+
+
 def teste_marcar_como_falha():
     banco = _criar_banco_temporario()
     rodada_id = banco.registrar_rodada(_configuracao_padrao())

@@ -255,8 +255,7 @@ class BancoDeResultados:
             """SELECT COUNT(*) as quantidade FROM rodadas
                WHERE semente = ? AND estrategia = ? AND perfil_de_carga = ?
                AND tempo_limite_de_suspensao_segundos = ? AND margem_de_conservadorismo = ?
-               AND cenario_de_cold_start = ? AND modelo_preditivo = ?
-               AND estado = ?""",
+               AND cenario_de_cold_start = ? AND modelo_preditivo = ?""",
             (
                 configuracao.semente,
                 configuracao.estrategia.value,
@@ -265,7 +264,6 @@ class BancoDeResultados:
                 configuracao.margem_de_conservadorismo,
                 configuracao.cenario_de_cold_start.value,
                 configuracao.modelo_preditivo.value,
-                EstadoDaRodada.CONCLUIDA.value,
             ),
         )
         return cursor.fetchone()["quantidade"] > 0
