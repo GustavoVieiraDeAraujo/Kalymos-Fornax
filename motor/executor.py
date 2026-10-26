@@ -284,6 +284,7 @@ class ExecutorDeExperimentos:
 
     def executar_todas_as_pendentes(self, numero_de_processos: int | None = None) -> dict[str, int]:
         """Executa todas as rodadas pendentes e com falha, usando multiprocessing."""
+        self.banco.recuperar_rodadas_presas()
         rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
         rodadas_com_falha = self.banco.buscar_rodadas_com_falha()
         todas_as_rodadas = rodadas_pendentes + rodadas_com_falha

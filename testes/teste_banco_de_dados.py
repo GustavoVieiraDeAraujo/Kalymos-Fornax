@@ -126,6 +126,40 @@ def teste_marcar_como_falha():
     banco.fechar()
 
 
+def teste_recuperar_rodadas_presas_volta_para_pendente():
+    banco = _criar_banco_temporario()
+    rodada_id = banco.registrar_rodada(_configuracao_padrao())
+    banco.marcar_como_executando(rodada_id)
+    assert banco.buscar_rodadas_pendentes() == []
+
+    quantidade_recuperada = banco.recuperar_rodadas_presas()
+
+    assert quantidade_recuperada == 1
+    pendentes = banco.buscar_rodadas_pendentes()
+    assert len(pendentes) == 1
+    assert pendentes[0]["id"] == rodada_id
+    banco.fechar()
+
+
+def teste_recuperar_rodadas_presas_nao_mexe_em_concluida_nem_falha():
+    banco = _criar_banco_temporario()
+    configuracao = _configuracao_padrao()
+
+    rodada_concluida = banco.registrar_rodada(configuracao)
+    banco.marcar_como_executando(rodada_concluida)
+    banco.salvar_resultado(rodada_concluida, ResultadoDaRodada(numero_de_requisicoes=1))
+
+    rodada_com_falha = banco.registrar_rodada(configuracao)
+    banco.marcar_como_executando(rodada_com_falha)
+    banco.marcar_como_falha(rodada_com_falha, "erro de teste")
+
+    quantidade_recuperada = banco.recuperar_rodadas_presas()
+
+    assert quantidade_recuperada == 0
+    assert banco.contar_por_estado() == {"concluida": 1, "falha": 1}
+    banco.fechar()
+
+
 def teste_registrar_heartbeat():
     banco = _criar_banco_temporario()
     rodada_id = banco.registrar_rodada(_configuracao_padrao())

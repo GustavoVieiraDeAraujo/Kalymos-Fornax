@@ -300,6 +300,28 @@ def teste_executar_rodadas_com_falha_retenta():
     executor.fechar()
 
 
+def teste_executar_todas_as_pendentes_recupera_rodada_presa_em_execucao():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    executor.banco.marcar_como_executando(pendentes[0]["id"])
+
+    resumo = executor.executar_todas_as_pendentes()
+
+    assert resumo["concluidas"] == 1
+    executor.fechar()
+
+
 def teste_executar_com_perfil_noturno():
     executor = _criar_executor()
     configuracoes = executor.gerar_grade_de_simulacao(

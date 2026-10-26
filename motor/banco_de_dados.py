@@ -235,6 +235,14 @@ class BancoDeResultados:
         )
         return [dict(linha) for linha in cursor.fetchall()]
 
+    def recuperar_rodadas_presas(self) -> int:
+        cursor = self.conexao.execute(
+            "UPDATE rodadas SET estado = ? WHERE estado = ?",
+            (EstadoDaRodada.PENDENTE.value, EstadoDaRodada.EXECUTANDO.value),
+        )
+        self.conexao.commit()
+        return cursor.rowcount
+
     def buscar_todos_os_resultados(self) -> list[dict]:
         cursor = self.conexao.execute("""
             SELECT rodadas.*, resultados.*
