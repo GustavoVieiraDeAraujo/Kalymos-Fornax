@@ -1,7 +1,6 @@
 """Persistencia dos resultados experimentais em PostgreSQL."""
 
 import os
-import json
 import psycopg2
 import psycopg2.extras
 from datetime import datetime, timedelta
@@ -221,19 +220,7 @@ class BancoDeResultados:
             self.conexao.rollback()
             raise
 
-    @staticmethod
-    def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
-        return json.dumps([
-            {
-                "instante": evento.instante_segundos,
-                "cold_start": evento.houve_cold_start,
-                "latencia": evento.latencia_cold_start_segundos,
-            }
-            for evento in resultado.eventos
-        ])
-
-    def salvar_resultado(self, rodada_id: int, resultado: ResultadoDaRodada) -> None:
-        eventos_serializados = self._serializar_eventos(resultado)
+    def salvar_resultado(self, rodada_id: int, resultado: ResultadoDaRodada, eventos_json: str) -> None:
         try:
             with self.conexao.cursor() as cursor:
                 cursor.execute(
@@ -269,7 +256,7 @@ class BancoDeResultados:
                         resultado.tempo_ate_primeiro_cold_start_segundos,
                         resultado.maior_sequencia_sem_cold_start,
                         resultado.custo_normalizado_por_requisicao,
-                        eventos_serializados,
+                        eventos_json,
                     ),
                 )
                 cursor.execute(
@@ -281,9 +268,13 @@ class BancoDeResultados:
             self.conexao.rollback()
             raise
 
-    def salvar_resultados_em_lote(self, pares: list[tuple[int, ResultadoDaRodada]]) -> None:
-        """Grava varios resultados em uma unica transacao (execute_values + 1 commit)."""
-        if not pares:
+    def salvar_resultados_em_lote(self, triplas: list[tuple[int, ResultadoDaRodada, str]]) -> None:
+        """Grava varios resultados em uma unica transacao (execute_values + 1 commit).
+
+        `eventos_json` ja vem serializado pelo chamador (worker do multiprocessing),
+        para que a serializacao aconteça em paralelo em vez de presa ao processo principal.
+        """
+        if not triplas:
             return
         agora = datetime.now().isoformat()
         valores = [
@@ -309,11 +300,11 @@ class BancoDeResultados:
                 resultado.tempo_ate_primeiro_cold_start_segundos,
                 resultado.maior_sequencia_sem_cold_start,
                 resultado.custo_normalizado_por_requisicao,
-                self._serializar_eventos(resultado),
+                eventos_json,
             )
-            for rodada_id, resultado in pares
+            for rodada_id, resultado, eventos_json in triplas
         ]
-        ids = [rodada_id for rodada_id, _ in pares]
+        ids = [rodada_id for rodada_id, _, _ in triplas]
         try:
             with self.conexao.cursor() as cursor:
                 psycopg2.extras.execute_values(
