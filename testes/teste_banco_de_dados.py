@@ -63,7 +63,7 @@ def teste_salvar_resultado():
         custo_total=500.0,
         tempo_total_ativo_segundos=3600.0,
     )
-    banco.salvar_resultado(rodada_id, resultado)
+    banco.salvar_resultado(rodada_id, resultado, "[]")
     todos = banco.buscar_todos_os_resultados()
     assert len(todos) == 1
     assert todos[0]["numero_de_cold_starts"] == 10
@@ -85,7 +85,7 @@ def teste_verificar_rodada_ja_existe():
     rodada_id = banco.registrar_rodada(configuracao)
     banco.marcar_como_executando(rodada_id)
     resultado = ResultadoDaRodada(numero_de_requisicoes=1)
-    banco.salvar_resultado(rodada_id, resultado)
+    banco.salvar_resultado(rodada_id, resultado, "[]")
     assert banco.verificar_rodada_ja_existe(configuracao) is True
     banco.fechar()
 
@@ -166,7 +166,7 @@ def teste_recuperar_rodadas_presas_nao_mexe_em_concluida_nem_falha():
 
     rodada_concluida = banco.registrar_rodada(configuracao)
     banco.marcar_como_executando(rodada_concluida)
-    banco.salvar_resultado(rodada_concluida, ResultadoDaRodada(numero_de_requisicoes=1))
+    banco.salvar_resultado(rodada_concluida, ResultadoDaRodada(numero_de_requisicoes=1), "[]")
 
     rodada_com_falha = banco.registrar_rodada(configuracao)
     banco.marcar_como_executando(rodada_com_falha)
