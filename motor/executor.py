@@ -207,12 +207,23 @@ class ExecutorDeExperimentos:
         return configuracoes
 
     def registrar_grade(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
-        """Registra todas as configuracoes no banco, pulando as ja concluidas."""
-        registradas = 0
-        for configuracao in configuracoes:
-            if not self.banco.verificar_rodada_ja_existe(configuracao):
-                self.banco.registrar_rodada(configuracao)
-                registradas += 1
+        """Registra todas as configuracoes no banco, pulando as ja existentes, em lote."""
+        chaves_existentes = self.banco.buscar_chaves_existentes()
+        novas = [
+            configuracao
+            for configuracao in configuracoes
+            if (
+                configuracao.semente,
+                configuracao.estrategia.value,
+                configuracao.perfil_de_carga.value,
+                configuracao.tempo_limite_de_suspensao_segundos,
+                configuracao.margem_de_conservadorismo,
+                configuracao.cenario_de_cold_start.value,
+                configuracao.modelo_preditivo.value,
+            )
+            not in chaves_existentes
+        ]
+        registradas = self.banco.registrar_rodadas_em_lote(novas)
         logger.info(
             "Registradas %d rodadas novas (de %d configuracoes totais)",
             registradas,

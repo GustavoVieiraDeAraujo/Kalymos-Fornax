@@ -131,6 +131,58 @@ class BancoDeResultados:
         self.conexao.commit()
         return rodada_id
 
+    def buscar_chaves_existentes(self) -> set[tuple]:
+        with self.conexao.cursor() as cursor:
+            cursor.execute(
+                """SELECT semente, estrategia, perfil_de_carga,
+                   tempo_limite_de_suspensao_segundos, margem_de_conservadorismo,
+                   cenario_de_cold_start, modelo_preditivo
+                   FROM rodadas""",
+            )
+            return {
+                (
+                    linha["semente"],
+                    linha["estrategia"],
+                    linha["perfil_de_carga"],
+                    linha["tempo_limite_de_suspensao_segundos"],
+                    linha["margem_de_conservadorismo"],
+                    linha["cenario_de_cold_start"],
+                    linha["modelo_preditivo"],
+                )
+                for linha in cursor.fetchall()
+            }
+
+    def registrar_rodadas_em_lote(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
+        if not configuracoes:
+            return 0
+        valores = [
+            (
+                configuracao.semente,
+                configuracao.estrategia.value,
+                configuracao.perfil_de_carga.value,
+                configuracao.horas_simuladas,
+                configuracao.margem_de_conservadorismo,
+                configuracao.tempo_limite_de_suspensao_segundos,
+                configuracao.identificador_do_trace,
+                configuracao.cenario_de_cold_start.value,
+                configuracao.modelo_preditivo.value,
+            )
+            for configuracao in configuracoes
+        ]
+        with self.conexao.cursor() as cursor:
+            psycopg2.extras.execute_values(
+                cursor,
+                """INSERT INTO rodadas
+                   (semente, estrategia, perfil_de_carga, horas_simuladas,
+                    margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
+                    identificador_do_trace, cenario_de_cold_start, modelo_preditivo)
+                   VALUES %s""",
+                valores,
+                page_size=5000,
+            )
+        self.conexao.commit()
+        return len(valores)
+
     def marcar_como_executando(self, rodada_id: int) -> None:
         with self.conexao.cursor() as cursor:
             cursor.execute(
