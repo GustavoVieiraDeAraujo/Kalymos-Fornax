@@ -14,6 +14,7 @@ class PreditorDeProximaChegada:
         tamanho_da_janela_de_features: int = 5,
         limiar_de_autocorrelacao: float = 0.02,
         limiar_de_coeficiente_de_variacao: float = 4.0,
+        tamanho_maximo_do_historico_de_treino: int = 300,
     ):
         self.modelo = RandomForestRegressor(
             n_estimators=numero_de_arvores,
@@ -24,6 +25,7 @@ class PreditorDeProximaChegada:
         self.limiar_de_coeficiente_de_variacao = limiar_de_coeficiente_de_variacao
         self.tamanho_da_janela_de_features = tamanho_da_janela_de_features
         self.tamanho_minimo_do_historico = tamanho_minimo_do_historico
+        self.tamanho_maximo_do_historico_de_treino = tamanho_maximo_do_historico_de_treino
         self.carga_e_aleatoria = False
 
     def _extrair_features(self, intervalos: list[float], indice: int) -> list[float]:
@@ -37,14 +39,12 @@ class PreditorDeProximaChegada:
         desvio = np.std(intervalos_recentes)
         minimo = min(intervalos_recentes)
         maximo = max(intervalos_recentes)
-        hora_do_dia = 0.0
         return [
             *intervalos_recentes,
             float(media),
             float(desvio),
             float(minimo),
             float(maximo),
-            hora_do_dia,
         ]
 
     def _calcular_intervalos(self, chegadas: list[float]) -> list[float]:
@@ -70,10 +70,16 @@ class PreditorDeProximaChegada:
         return variancia_muito_alta and sem_autocorrelacao
 
     def treinar(self, chegadas: list[float]) -> None:
-        """Treina o modelo com o historico de chegadas disponivel."""
-        intervalos = self._calcular_intervalos(chegadas)
-        if len(intervalos) < self.tamanho_minimo_do_historico:
+        """Treina o modelo com os intervalos mais recentes do historico.
+
+        Limitar a uma janela deslizante evita que o custo de cada retreino
+        cresça com o tamanho total do historico (o que tornaria o custo
+        acumulado da simulacao quadratico no numero de chegadas).
+        """
+        intervalos_completos = self._calcular_intervalos(chegadas)
+        if len(intervalos_completos) < self.tamanho_minimo_do_historico:
             return
+        intervalos = intervalos_completos[-self.tamanho_maximo_do_historico_de_treino:]
         self.carga_e_aleatoria = self._detectar_aleatoriedade(intervalos)
         if self.carga_e_aleatoria:
             self.modelo_treinado = False

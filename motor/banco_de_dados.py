@@ -4,7 +4,7 @@ import os
 import json
 import psycopg2
 import psycopg2.extras
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from motor.modelos import (
     Estrategia,
@@ -105,31 +105,35 @@ class BancoDeResultados:
         self.conexao.commit()
 
     def registrar_rodada(self, configuracao: ConfiguracaoDaRodada, infraestrutura_real: bool = False) -> int:
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                """INSERT INTO rodadas
-                   (semente, estrategia, perfil_de_carga, horas_simuladas,
-                    margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
-                    identificador_do_trace, cenario_de_cold_start, modelo_preditivo,
-                    infraestrutura_real)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   RETURNING id""",
-                (
-                    configuracao.semente,
-                    configuracao.estrategia.value,
-                    configuracao.perfil_de_carga.value,
-                    configuracao.horas_simuladas,
-                    configuracao.margem_de_conservadorismo,
-                    configuracao.tempo_limite_de_suspensao_segundos,
-                    configuracao.identificador_do_trace,
-                    configuracao.cenario_de_cold_start.value,
-                    configuracao.modelo_preditivo.value,
-                    infraestrutura_real,
-                ),
-            )
-            rodada_id = cursor.fetchone()["id"]
-        self.conexao.commit()
-        return rodada_id
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO rodadas
+                       (semente, estrategia, perfil_de_carga, horas_simuladas,
+                        margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
+                        identificador_do_trace, cenario_de_cold_start, modelo_preditivo,
+                        infraestrutura_real)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       RETURNING id""",
+                    (
+                        configuracao.semente,
+                        configuracao.estrategia.value,
+                        configuracao.perfil_de_carga.value,
+                        configuracao.horas_simuladas,
+                        configuracao.margem_de_conservadorismo,
+                        configuracao.tempo_limite_de_suspensao_segundos,
+                        configuracao.identificador_do_trace,
+                        configuracao.cenario_de_cold_start.value,
+                        configuracao.modelo_preditivo.value,
+                        infraestrutura_real,
+                    ),
+                )
+                rodada_id = cursor.fetchone()["id"]
+            self.conexao.commit()
+            return rodada_id
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def buscar_chaves_existentes(self) -> set[tuple]:
         with self.conexao.cursor() as cursor:
@@ -139,7 +143,7 @@ class BancoDeResultados:
                    cenario_de_cold_start, modelo_preditivo
                    FROM rodadas""",
             )
-            return {
+            chaves = {
                 (
                     linha["semente"],
                     linha["estrategia"],
@@ -151,6 +155,12 @@ class BancoDeResultados:
                 )
                 for linha in cursor.fetchall()
             }
+        # SELECT tambem abre transacao no psycopg2 (autocommit=False); sem
+        # commit aqui, a conexao fica "idle in transaction" segurando lock
+        # ate ser fechada, travando quem precisar de um lock exclusivo
+        # (ex: TRUNCATE nos testes) enquanto essa conexao ficar aberta.
+        self.conexao.commit()
+        return chaves
 
     def registrar_rodadas_em_lote(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
         if not configuracoes:
@@ -169,38 +179,51 @@ class BancoDeResultados:
             )
             for configuracao in configuracoes
         ]
-        with self.conexao.cursor() as cursor:
-            psycopg2.extras.execute_values(
-                cursor,
-                """INSERT INTO rodadas
-                   (semente, estrategia, perfil_de_carga, horas_simuladas,
-                    margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
-                    identificador_do_trace, cenario_de_cold_start, modelo_preditivo)
-                   VALUES %s""",
-                valores,
-                page_size=5000,
-            )
-        self.conexao.commit()
-        return len(valores)
+        try:
+            with self.conexao.cursor() as cursor:
+                psycopg2.extras.execute_values(
+                    cursor,
+                    """INSERT INTO rodadas
+                       (semente, estrategia, perfil_de_carga, horas_simuladas,
+                        margem_de_conservadorismo, tempo_limite_de_suspensao_segundos,
+                        identificador_do_trace, cenario_de_cold_start, modelo_preditivo)
+                       VALUES %s""",
+                    valores,
+                    page_size=5000,
+                )
+            self.conexao.commit()
+            return len(valores)
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def marcar_como_executando(self, rodada_id: int) -> None:
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                "UPDATE rodadas SET estado = %s, inicio_da_execucao = %s WHERE id = %s",
-                (EstadoDaRodada.EXECUTANDO.value, datetime.now().isoformat(), rodada_id),
-            )
-        self.conexao.commit()
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE rodadas SET estado = %s, inicio_da_execucao = %s WHERE id = %s",
+                    (EstadoDaRodada.EXECUTANDO.value, datetime.now().isoformat(), rodada_id),
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def registrar_heartbeat(self, rodada_id: int, progresso: float, mensagem: str = "") -> None:
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO heartbeats (rodada_id, progresso_percentual, mensagem) VALUES (%s, %s, %s)",
-                (rodada_id, progresso, mensagem),
-            )
-        self.conexao.commit()
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO heartbeats (rodada_id, progresso_percentual, mensagem) VALUES (%s, %s, %s)",
+                    (rodada_id, progresso, mensagem),
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
 
-    def salvar_resultado(self, rodada_id: int, resultado: ResultadoDaRodada) -> None:
-        eventos_serializados = json.dumps([
+    @staticmethod
+    def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
+        return json.dumps([
             {
                 "instante": evento.instante_segundos,
                 "cold_start": evento.houve_cold_start,
@@ -208,57 +231,155 @@ class BancoDeResultados:
             }
             for evento in resultado.eventos
         ])
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                """INSERT INTO resultados
-                   (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
-                    numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
-                    tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
-                    percentual_de_cold_starts, acuracia_do_preditor,
-                    latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
-                    numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
-                    tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
-                    custo_normalizado_por_requisicao, eventos_json)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (
-                    rodada_id,
-                    resultado.custo_total,
-                    resultado.custo_do_banco_ligado,
-                    resultado.custo_da_espera_por_cold_start,
-                    resultado.numero_de_cold_starts,
-                    resultado.numero_de_requisicoes,
-                    resultado.tempo_total_ativo_segundos,
-                    resultado.tempo_total_de_espera_segundos,
-                    resultado.latencia_media_segundos,
-                    resultado.latencia_maxima_segundos,
-                    resultado.percentual_de_cold_starts,
-                    resultado.acuracia_do_preditor,
-                    resultado.latencia_p50_segundos,
-                    resultado.latencia_p90_segundos,
-                    resultado.latencia_p95_segundos,
-                    resultado.latencia_p99_segundos,
-                    resultado.numero_de_transicoes_frio_quente,
-                    resultado.tempo_medio_entre_cold_starts_segundos,
-                    resultado.tempo_ate_primeiro_cold_start_segundos,
-                    resultado.maior_sequencia_sem_cold_start,
-                    resultado.custo_normalizado_por_requisicao,
-                    eventos_serializados,
-                ),
+
+    def salvar_resultado(self, rodada_id: int, resultado: ResultadoDaRodada) -> None:
+        eventos_serializados = self._serializar_eventos(resultado)
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO resultados
+                       (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
+                        numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
+                        tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
+                        percentual_de_cold_starts, acuracia_do_preditor,
+                        latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
+                        numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
+                        tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
+                        custo_normalizado_por_requisicao, eventos_json)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (
+                        rodada_id,
+                        resultado.custo_total,
+                        resultado.custo_do_banco_ligado,
+                        resultado.custo_da_espera_por_cold_start,
+                        resultado.numero_de_cold_starts,
+                        resultado.numero_de_requisicoes,
+                        resultado.tempo_total_ativo_segundos,
+                        resultado.tempo_total_de_espera_segundos,
+                        resultado.latencia_media_segundos,
+                        resultado.latencia_maxima_segundos,
+                        resultado.percentual_de_cold_starts,
+                        resultado.acuracia_do_preditor,
+                        resultado.latencia_p50_segundos,
+                        resultado.latencia_p90_segundos,
+                        resultado.latencia_p95_segundos,
+                        resultado.latencia_p99_segundos,
+                        resultado.numero_de_transicoes_frio_quente,
+                        resultado.tempo_medio_entre_cold_starts_segundos,
+                        resultado.tempo_ate_primeiro_cold_start_segundos,
+                        resultado.maior_sequencia_sem_cold_start,
+                        resultado.custo_normalizado_por_requisicao,
+                        eventos_serializados,
+                    ),
+                )
+                cursor.execute(
+                    "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = %s",
+                    (EstadoDaRodada.CONCLUIDA.value, datetime.now().isoformat(), rodada_id),
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
+
+    def salvar_resultados_em_lote(self, pares: list[tuple[int, ResultadoDaRodada]]) -> None:
+        """Grava varios resultados em uma unica transacao (execute_values + 1 commit)."""
+        if not pares:
+            return
+        agora = datetime.now().isoformat()
+        valores = [
+            (
+                rodada_id,
+                resultado.custo_total,
+                resultado.custo_do_banco_ligado,
+                resultado.custo_da_espera_por_cold_start,
+                resultado.numero_de_cold_starts,
+                resultado.numero_de_requisicoes,
+                resultado.tempo_total_ativo_segundos,
+                resultado.tempo_total_de_espera_segundos,
+                resultado.latencia_media_segundos,
+                resultado.latencia_maxima_segundos,
+                resultado.percentual_de_cold_starts,
+                resultado.acuracia_do_preditor,
+                resultado.latencia_p50_segundos,
+                resultado.latencia_p90_segundos,
+                resultado.latencia_p95_segundos,
+                resultado.latencia_p99_segundos,
+                resultado.numero_de_transicoes_frio_quente,
+                resultado.tempo_medio_entre_cold_starts_segundos,
+                resultado.tempo_ate_primeiro_cold_start_segundos,
+                resultado.maior_sequencia_sem_cold_start,
+                resultado.custo_normalizado_por_requisicao,
+                self._serializar_eventos(resultado),
             )
-            cursor.execute(
-                "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = %s",
-                (EstadoDaRodada.CONCLUIDA.value, datetime.now().isoformat(), rodada_id),
-            )
-        self.conexao.commit()
+            for rodada_id, resultado in pares
+        ]
+        ids = [rodada_id for rodada_id, _ in pares]
+        try:
+            with self.conexao.cursor() as cursor:
+                psycopg2.extras.execute_values(
+                    cursor,
+                    """INSERT INTO resultados
+                       (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
+                        numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
+                        tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
+                        percentual_de_cold_starts, acuracia_do_preditor,
+                        latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
+                        numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
+                        tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
+                        custo_normalizado_por_requisicao, eventos_json)
+                       VALUES %s""",
+                    valores,
+                    page_size=1000,
+                )
+                cursor.execute(
+                    "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = ANY(%s)",
+                    (EstadoDaRodada.CONCLUIDA.value, agora, ids),
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def marcar_como_falha(self, rodada_id: int, mensagem_de_erro: str = "") -> None:
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = %s",
-                (EstadoDaRodada.FALHA.value, datetime.now().isoformat(), rodada_id),
-            )
-        self.registrar_heartbeat(rodada_id, -1.0, f"FALHA: {mensagem_de_erro}")
-        self.conexao.commit()
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = %s",
+                    (EstadoDaRodada.FALHA.value, datetime.now().isoformat(), rodada_id),
+                )
+                cursor.execute(
+                    "INSERT INTO heartbeats (rodada_id, progresso_percentual, mensagem) VALUES (%s, %s, %s)",
+                    (rodada_id, -1.0, f"FALHA: {mensagem_de_erro}"),
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
+
+    def marcar_varias_como_falha(self, pares: list[tuple[int, str]]) -> None:
+        """Marca varias rodadas como falha em uma unica transacao."""
+        if not pares:
+            return
+        agora = datetime.now().isoformat()
+        try:
+            with self.conexao.cursor() as cursor:
+                ids = [rodada_id for rodada_id, _ in pares]
+                cursor.execute(
+                    "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = ANY(%s)",
+                    (EstadoDaRodada.FALHA.value, agora, ids),
+                )
+                psycopg2.extras.execute_values(
+                    cursor,
+                    "INSERT INTO heartbeats (rodada_id, progresso_percentual, mensagem) VALUES %s",
+                    [
+                        (rodada_id, -1.0, f"FALHA: {mensagem_de_erro}")
+                        for rodada_id, mensagem_de_erro in pares
+                    ],
+                )
+            self.conexao.commit()
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def buscar_rodadas_pendentes(self) -> list[dict]:
         with self.conexao.cursor() as cursor:
@@ -266,7 +387,9 @@ class BancoDeResultados:
                 "SELECT * FROM rodadas WHERE estado = %s ORDER BY id",
                 (EstadoDaRodada.PENDENTE.value,),
             )
-            return [dict(linha) for linha in cursor.fetchall()]
+            resultado = [dict(linha) for linha in cursor.fetchall()]
+        self.conexao.commit()
+        return resultado
 
     def buscar_rodadas_com_falha(self) -> list[dict]:
         with self.conexao.cursor() as cursor:
@@ -274,17 +397,30 @@ class BancoDeResultados:
                 "SELECT * FROM rodadas WHERE estado = %s ORDER BY id",
                 (EstadoDaRodada.FALHA.value,),
             )
-            return [dict(linha) for linha in cursor.fetchall()]
-
-    def recuperar_rodadas_presas(self) -> int:
-        with self.conexao.cursor() as cursor:
-            cursor.execute(
-                "UPDATE rodadas SET estado = %s WHERE estado = %s",
-                (EstadoDaRodada.PENDENTE.value, EstadoDaRodada.EXECUTANDO.value),
-            )
-            quantidade = cursor.rowcount
+            resultado = [dict(linha) for linha in cursor.fetchall()]
         self.conexao.commit()
-        return quantidade
+        return resultado
+
+    def recuperar_rodadas_presas(self, idade_minima_minutos: float = 30.0) -> int:
+        """Volta para PENDENTE so as rodadas em EXECUTANDO ha mais tempo que o limite.
+
+        Sem esse limite, duas execucoes concorrentes (ex: reinicio acidental
+        enquanto a anterior ainda esta viva) roubam rodadas uma da outra.
+        """
+        limite = (datetime.now() - timedelta(minutes=idade_minima_minutos)).isoformat()
+        try:
+            with self.conexao.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE rodadas SET estado = %s
+                       WHERE estado = %s AND (inicio_da_execucao IS NULL OR inicio_da_execucao < %s)""",
+                    (EstadoDaRodada.PENDENTE.value, EstadoDaRodada.EXECUTANDO.value, limite),
+                )
+                quantidade = cursor.rowcount
+            self.conexao.commit()
+            return quantidade
+        except Exception:
+            self.conexao.rollback()
+            raise
 
     def buscar_todos_os_resultados(self) -> list[dict]:
         with self.conexao.cursor() as cursor:
@@ -294,14 +430,18 @@ class BancoDeResultados:
                 JOIN resultados ON rodadas.id = resultados.rodada_id
                 ORDER BY rodadas.id
             """)
-            return [dict(linha) for linha in cursor.fetchall()]
+            resultado = [dict(linha) for linha in cursor.fetchall()]
+        self.conexao.commit()
+        return resultado
 
     def contar_por_estado(self) -> dict[str, int]:
         with self.conexao.cursor() as cursor:
             cursor.execute(
                 "SELECT estado, COUNT(*) as quantidade FROM rodadas GROUP BY estado",
             )
-            return {linha["estado"]: linha["quantidade"] for linha in cursor.fetchall()}
+            resultado = {linha["estado"]: linha["quantidade"] for linha in cursor.fetchall()}
+        self.conexao.commit()
+        return resultado
 
     def verificar_rodada_ja_existe(self, configuracao: ConfiguracaoDaRodada) -> bool:
         with self.conexao.cursor() as cursor:
@@ -320,7 +460,9 @@ class BancoDeResultados:
                     configuracao.modelo_preditivo.value,
                 ),
             )
-            return cursor.fetchone()["quantidade"] > 0
+            resultado = cursor.fetchone()["quantidade"] > 0
+        self.conexao.commit()
+        return resultado
 
     def fechar(self) -> None:
         self.conexao.close()

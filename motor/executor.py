@@ -3,6 +3,7 @@
 import json
 import random
 import logging
+import traceback
 from pathlib import Path
 from itertools import product
 from multiprocessing import Pool, cpu_count
@@ -37,6 +38,8 @@ from motor.estrategias import (
 
 logger = logging.getLogger(__name__)
 
+TAMANHO_DO_LOTE_DE_ESCRITA = 200
+
 
 def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str]:
     """Executa uma rodada em processo separado (para multiprocessing)."""
@@ -57,8 +60,8 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
         chegadas = _gerar_chegadas_standalone(configuracao, gerador, caminho_do_trace)
         resultado = _executar_estrategia_standalone(configuracao, chegadas, gerador)
         return (rodada_id, resultado, "")
-    except Exception as erro:
-        return (rodada_id, None, str(erro))
+    except Exception:
+        return (rodada_id, None, traceback.format_exc())
 
 
 def _gerar_chegadas_standalone(
@@ -298,7 +301,7 @@ class ExecutorDeExperimentos:
 
     def executar_todas_as_pendentes(self, numero_de_processos: int | None = None) -> dict[str, int]:
         """Executa todas as rodadas pendentes e com falha, usando multiprocessing."""
-        self.banco.recuperar_rodadas_presas()
+        self.banco.recuperar_rodadas_presas(idade_minima_minutos=0)
         rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
         rodadas_com_falha = self.banco.buscar_rodadas_com_falha()
         todas_as_rodadas = rodadas_pendentes + rodadas_com_falha
@@ -317,27 +320,44 @@ class ExecutorDeExperimentos:
 
         concluidas = 0
         falhas = 0
+        lote_de_sucesso: list[tuple[int, ResultadoDaRodada]] = []
+        lote_de_falha: list[tuple[int, str]] = []
 
         parametros = self.banco.parametros_de_conexao
         self.banco.fechar()
 
         banco_de_escrita = BancoDeResultados(**parametros)
+
+        def descarregar_lotes() -> None:
+            nonlocal concluidas, falhas
+            if lote_de_sucesso:
+                try:
+                    banco_de_escrita.salvar_resultados_em_lote(lote_de_sucesso)
+                    concluidas += len(lote_de_sucesso)
+                except Exception as erro_salvamento:
+                    banco_de_escrita.marcar_varias_como_falha(
+                        [(rid, str(erro_salvamento)) for rid, _ in lote_de_sucesso],
+                    )
+                    falhas += len(lote_de_sucesso)
+                lote_de_sucesso.clear()
+            if lote_de_falha:
+                banco_de_escrita.marcar_varias_como_falha(lote_de_falha)
+                falhas += len(lote_de_falha)
+                lote_de_falha.clear()
+
         with Pool(processes=numero_de_processos) as pool:
             for indice, (rodada_id, resultado, erro) in enumerate(
                 pool.imap_unordered(_executar_rodada_isolada, argumentos),
             ):
                 if resultado is not None:
-                    try:
-                        banco_de_escrita.salvar_resultado(rodada_id, resultado)
-                        concluidas += 1
-                    except Exception as erro_salvamento:
-                        banco_de_escrita.marcar_como_falha(rodada_id, str(erro_salvamento))
-                        falhas += 1
+                    lote_de_sucesso.append((rodada_id, resultado))
                 else:
-                    banco_de_escrita.marcar_como_falha(rodada_id, erro)
-                    falhas += 1
+                    lote_de_falha.append((rodada_id, erro))
+                if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
+                    descarregar_lotes()
                 if self.callback_de_progresso:
                     self.callback_de_progresso(indice + 1, total, rodada_id)
+        descarregar_lotes()
         banco_de_escrita.fechar()
 
         self.banco = BancoDeResultados(**parametros)

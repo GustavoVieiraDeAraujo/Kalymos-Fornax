@@ -139,12 +139,24 @@ def teste_recuperar_rodadas_presas_volta_para_pendente():
     banco.marcar_como_executando(rodada_id)
     assert banco.buscar_rodadas_pendentes() == []
 
-    quantidade_recuperada = banco.recuperar_rodadas_presas()
+    quantidade_recuperada = banco.recuperar_rodadas_presas(idade_minima_minutos=0)
 
     assert quantidade_recuperada == 1
     pendentes = banco.buscar_rodadas_pendentes()
     assert len(pendentes) == 1
     assert pendentes[0]["id"] == rodada_id
+    banco.fechar()
+
+
+def teste_recuperar_rodadas_presas_ignora_rodada_recente():
+    banco = _criar_banco_temporario()
+    rodada_id = banco.registrar_rodada(_configuracao_padrao())
+    banco.marcar_como_executando(rodada_id)
+
+    quantidade_recuperada = banco.recuperar_rodadas_presas(idade_minima_minutos=30)
+
+    assert quantidade_recuperada == 0
+    assert banco.buscar_rodadas_pendentes() == []
     banco.fechar()
 
 
