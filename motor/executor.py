@@ -41,8 +41,24 @@ logger = logging.getLogger(__name__)
 TAMANHO_DO_LOTE_DE_ESCRITA = 200
 
 
-def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str]:
-    """Executa uma rodada em processo separado (para multiprocessing)."""
+def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
+    return json.dumps([
+        {
+            "instante": evento.instante_segundos,
+            "cold_start": evento.houve_cold_start,
+            "latencia": evento.latencia_cold_start_segundos,
+        }
+        for evento in resultado.eventos
+    ])
+
+
+def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str, str]:
+    """Executa uma rodada em processo separado (para multiprocessing).
+
+    A serializacao do eventos_json acontece aqui, dentro do worker, para
+    paralelizar esse custo junto com a simulacao (em vez de empilhar tudo
+    no processo principal depois).
+    """
     rodada_id, configuracao_dict, caminho_do_trace = argumentos
     try:
         configuracao = ConfiguracaoDaRodada(
@@ -59,9 +75,10 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
         gerador = random.Random(configuracao.semente)
         chegadas = _gerar_chegadas_standalone(configuracao, gerador, caminho_do_trace)
         resultado = _executar_estrategia_standalone(configuracao, chegadas, gerador)
-        return (rodada_id, resultado, "")
+        eventos_json = _serializar_eventos(resultado)
+        return (rodada_id, resultado, eventos_json, "")
     except Exception:
-        return (rodada_id, None, traceback.format_exc())
+        return (rodada_id, None, "", traceback.format_exc())
 
 
 def _gerar_chegadas_standalone(
@@ -269,7 +286,8 @@ class ExecutorDeExperimentos:
             chegadas = self._gerar_chegadas(configuracao, gerador)
             resultado = self._executar_estrategia(configuracao, chegadas, gerador)
             self._validar_resultado(configuracao, resultado)
-            self.banco.salvar_resultado(rodada_id, resultado)
+            eventos_json = _serializar_eventos(resultado)
+            self.banco.salvar_resultado(rodada_id, resultado, eventos_json)
             logger.info(
                 "Rodada %d concluida: %s/%s, %d cold starts de %d requisicoes",
                 rodada_id,
@@ -320,7 +338,7 @@ class ExecutorDeExperimentos:
 
         concluidas = 0
         falhas = 0
-        lote_de_sucesso: list[tuple[int, ResultadoDaRodada]] = []
+        lote_de_sucesso: list[tuple[int, ResultadoDaRodada, str]] = []
         lote_de_falha: list[tuple[int, str]] = []
 
         parametros = self.banco.parametros_de_conexao
@@ -346,11 +364,11 @@ class ExecutorDeExperimentos:
                 lote_de_falha.clear()
 
         with Pool(processes=numero_de_processos) as pool:
-            for indice, (rodada_id, resultado, erro) in enumerate(
+            for indice, (rodada_id, resultado, eventos_json, erro) in enumerate(
                 pool.imap_unordered(_executar_rodada_isolada, argumentos),
             ):
                 if resultado is not None:
-                    lote_de_sucesso.append((rodada_id, resultado))
+                    lote_de_sucesso.append((rodada_id, resultado, eventos_json))
                 else:
                     lote_de_falha.append((rodada_id, erro))
                 if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
