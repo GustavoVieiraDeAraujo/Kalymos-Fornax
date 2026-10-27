@@ -1,6 +1,7 @@
 """Testes para o executor de experimentos."""
 
 import os
+import json
 
 from motor.modelos import (
     Estrategia,
@@ -125,6 +126,11 @@ def teste_executar_todas_as_pendentes():
     resumo = executor.executar_todas_as_pendentes()
     assert resumo["concluidas"] == 2
     assert resumo["falhas"] == 0
+    resultados = executor.banco.buscar_todos_os_resultados()
+    assert len(resultados) == 2
+    for linha in resultados:
+        eventos = json.loads(linha["eventos_json"])
+        assert len(eventos) == linha["numero_de_requisicoes"]
     executor.fechar()
 
 
