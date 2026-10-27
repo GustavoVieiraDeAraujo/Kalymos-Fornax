@@ -317,9 +317,18 @@ class ExecutorDeExperimentos:
         assert resultado.numero_de_requisicoes >= 0
         assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
 
-    def executar_todas_as_pendentes(self, numero_de_processos: int | None = None) -> dict[str, int]:
-        """Executa todas as rodadas pendentes e com falha, usando multiprocessing."""
-        self.banco.recuperar_rodadas_presas(idade_minima_minutos=0)
+    def executar_todas_as_pendentes(
+        self,
+        numero_de_processos: int | None = None,
+        idade_minima_para_recuperar_minutos: float = 30.0,
+    ) -> dict[str, int]:
+        """Executa todas as rodadas pendentes e com falha, usando multiprocessing.
+
+        idade_minima_para_recuperar_minutos e repassado para recuperar_rodadas_presas:
+        usar 0 aqui reativaria o bug de uma execucao roubar rodadas de outra
+        execucao concorrente ainda ativa (ver docstring de recuperar_rodadas_presas).
+        """
+        self.banco.recuperar_rodadas_presas(idade_minima_minutos=idade_minima_para_recuperar_minutos)
         rodadas_pendentes = self.banco.buscar_rodadas_pendentes()
         rodadas_com_falha = self.banco.buscar_rodadas_com_falha()
         todas_as_rodadas = rodadas_pendentes + rodadas_com_falha
