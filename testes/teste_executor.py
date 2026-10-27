@@ -2,6 +2,7 @@
 
 import os
 import json
+from datetime import datetime, timedelta
 
 from motor.modelos import (
     Estrategia,
@@ -328,10 +329,43 @@ def teste_executar_todas_as_pendentes_recupera_rodada_presa_em_execucao():
     executor.registrar_grade(configuracoes)
     pendentes = executor.banco.buscar_rodadas_pendentes()
     executor.banco.marcar_como_executando(pendentes[0]["id"])
+    instante_antigo = (datetime.now() - timedelta(hours=2)).isoformat()
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute(
+            "UPDATE rodadas SET inicio_da_execucao = %s WHERE id = %s",
+            (instante_antigo, pendentes[0]["id"]),
+        )
+    executor.banco.conexao.commit()
 
     resumo = executor.executar_todas_as_pendentes()
 
     assert resumo["concluidas"] == 1
+    executor.fechar()
+
+
+def teste_executar_todas_as_pendentes_nao_rouba_rodada_em_execucao_recente():
+    """idade_minima_para_recuperar_minutos protege execucoes concorrentes:
+    uma rodada marcada como executando ha pouco tempo (por outra execucao
+    ainda ativa) nao pode ser roubada por uma nova chamada."""
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[42],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    executor.banco.marcar_como_executando(pendentes[0]["id"])
+
+    resumo = executor.executar_todas_as_pendentes()
+
+    assert resumo["total"] == 0
+    assert executor.banco.contar_por_estado() == {"executando": 1}
     executor.fechar()
 
 
