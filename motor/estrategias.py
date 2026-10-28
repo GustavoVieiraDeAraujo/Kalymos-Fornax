@@ -221,6 +221,9 @@ def executar_pre_aquecimento_fixo(
             if inicio < fim:
                 intervalos_fixos.append((inicio, fim))
         dia += 1
+    # O corte antecipado abaixo exige ordem crescente por inicio; janelas_fixas
+    # pode chegar fora de ordem do chamador, entao garantimos a ordenacao aqui.
+    intervalos_fixos.sort()
 
     def esta_coberto_por_janela_fixa(instante: float) -> bool:
         for inicio, fim in intervalos_fixos:
