@@ -62,6 +62,20 @@ def teste_e3_custo_maior_que_e2():
     assert resultado_e3.custo_total > resultado_e2.custo_total
 
 
+def teste_e3_resultado_independe_da_ordem_das_janelas_fixas():
+    chegadas = _gerar_chegadas()
+    janelas_em_ordem = ((8.0, 12.0), (14.0, 18.0))
+    janelas_fora_de_ordem = ((14.0, 18.0), (8.0, 12.0))
+    resultado_ordenado = executar_pre_aquecimento_fixo(
+        chegadas, 168, 60.0, random.Random(42), janelas_fixas=janelas_em_ordem,
+    )
+    resultado_fora_de_ordem = executar_pre_aquecimento_fixo(
+        chegadas, 168, 60.0, random.Random(42), janelas_fixas=janelas_fora_de_ordem,
+    )
+    assert resultado_ordenado.numero_de_cold_starts == resultado_fora_de_ordem.numero_de_cold_starts
+    assert resultado_ordenado.custo_total == resultado_fora_de_ordem.custo_total
+
+
 def teste_e4a_reduz_cold_starts_em_relacao_a_e2():
     chegadas = _gerar_chegadas()
     resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
