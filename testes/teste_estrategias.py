@@ -86,6 +86,42 @@ def teste_e4a_reduz_cold_starts_em_relacao_a_e2():
     assert resultado_e4a.numero_de_cold_starts < resultado_e2.numero_de_cold_starts
 
 
+def _previsor_que_subestima_chegada_em_200(historico, instante):
+    """Preditor de teste: so da uma previsao (super-otimista) apos a chegada
+    em t=200, prevendo a proxima em t=300 quando a chegada real seguinte e
+    em t=280 (dentro do intervalo que deveria ficar desligado)."""
+    if instante == 200.0:
+        return 300.0
+    return None
+
+
+def teste_e4a_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
+    """Regressao: antes da correcao, o pre-aquecimento previsto para t=299.2
+    fazia ativo_ate saltar na hora (sem passar pelo gap [260, 299.2]), e a
+    chegada real em t=280 (que cai nesse gap) era erradamente classificada
+    como banco_estava_ativo=True. O cold start verdadeiro em t=280 tem que
+    ser contado, e o tempo ativo tem que bater com a mesclagem correta das
+    janelas (249.2s), nao com a soma incremental antiga (230.0s)."""
+    chegadas = [0.0, 50.0, 200.0, 280.0]
+    resultado = executar_pre_aquecimento_adaptativo(
+        chegadas, 60.0, random.Random(42), _previsor_que_subestima_chegada_em_200,
+        antecedencia_do_pre_aquecimento=0.8,
+    )
+    assert resultado.numero_de_cold_starts == 3
+    assert resultado.eventos[3].houve_cold_start is True
+    assert abs(resultado.tempo_total_ativo_segundos - 249.2) < 0.01
+
+
+def teste_e4c_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
+    chegadas = [0.0, 50.0, 200.0, 280.0]
+    resultado = executar_bidirecional(
+        chegadas, 60.0, random.Random(42), _previsor_que_subestima_chegada_em_200,
+        antecedencia_do_pre_aquecimento=0.8,
+    )
+    assert resultado.numero_de_cold_starts == 3
+    assert resultado.eventos[3].houve_cold_start is True
+
+
 def teste_e4b_reduz_custo_em_relacao_a_e2():
     chegadas = _gerar_chegadas()
     resultado_e2 = executar_scale_to_zero(chegadas, 60.0, random.Random(42))
