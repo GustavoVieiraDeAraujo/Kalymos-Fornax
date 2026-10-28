@@ -139,6 +139,56 @@ def teste_executar_todas_as_pendentes():
     executor.fechar()
 
 
+def teste_executar_todas_as_pendentes_marca_falha_quando_rodada_isolada_estoura_excecao():
+    """O worker (_executar_rodada_isolada) roda em outro processo e so se
+    comunica por retorno de valor; se ele levantar uma excecao (aqui, um
+    perfil_de_carga invalido inserido direto no banco, simulando dados
+    corrompidos), o lote de falha tem que ser descarregado corretamente."""
+    executor = _criar_executor()
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO rodadas (semente, estrategia, perfil_de_carga,
+               horas_simuladas, margem_de_conservadorismo,
+               tempo_limite_de_suspensao_segundos)
+               VALUES (1, 'scale_to_zero', 'perfil_que_nao_existe', 24, 1.0, 60.0)""",
+        )
+    executor.banco.conexao.commit()
+    resumo = executor.executar_todas_as_pendentes()
+    assert resumo["total"] == 1
+    assert resumo["concluidas"] == 0
+    assert resumo["falhas"] == 1
+    falhas = executor.banco.buscar_rodadas_com_falha()
+    assert len(falhas) == 1
+    executor.fechar()
+
+
+def teste_executar_todas_as_pendentes_descarrega_lote_no_meio_do_loop(monkeypatch):
+    """TAMANHO_DO_LOTE_DE_ESCRITA e 200 na configuracao real; aqui reduzimos
+    para 2 para exercitar o descarregamento de lote no meio do loop (nao so
+    o descarregamento final apos o Pool terminar) sem rodar centenas de
+    simulacoes reais no teste."""
+    import motor.executor as modulo_executor
+    monkeypatch.setattr(modulo_executor, "TAMANHO_DO_LOTE_DE_ESCRITA", 2)
+
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[1, 2, 3],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    resumo = executor.executar_todas_as_pendentes()
+    assert resumo["total"] == 3
+    assert resumo["concluidas"] == 3
+    assert resumo["falhas"] == 0
+    executor.fechar()
+
+
 def teste_executar_rodada_e3():
     executor = _criar_executor()
     configuracoes = executor.gerar_grade_de_simulacao(
@@ -521,3 +571,171 @@ def teste_validar_resultado_rejeita_cold_starts_acima_das_requisicoes():
     with pytest.raises(ValueError):
         executor._validar_resultado(configuracao, resultado_invalido)
     executor.fechar()
+
+
+def teste_validar_resultado_rejeita_custo_negativo():
+    executor = _criar_executor()
+    configuracao = ConfiguracaoDaRodada(
+        semente=1,
+        estrategia=Estrategia.E2,
+        perfil_de_carga=PerfilDeCarga.COMERCIAL,
+        tempo_limite_de_suspensao_segundos=60.0,
+        margem_de_conservadorismo=1.0,
+    )
+    resultado_invalido = ResultadoDaRodada(custo_total=-1.0, numero_de_requisicoes=10)
+    with pytest.raises(ValueError):
+        executor._validar_resultado(configuracao, resultado_invalido)
+    executor.fechar()
+
+
+def teste_validar_resultado_rejeita_requisicoes_negativas():
+    executor = _criar_executor()
+    configuracao = ConfiguracaoDaRodada(
+        semente=1,
+        estrategia=Estrategia.E2,
+        perfil_de_carga=PerfilDeCarga.COMERCIAL,
+        tempo_limite_de_suspensao_segundos=60.0,
+        margem_de_conservadorismo=1.0,
+    )
+    resultado_invalido = ResultadoDaRodada(numero_de_requisicoes=-1)
+    with pytest.raises(ValueError):
+        executor._validar_resultado(configuracao, resultado_invalido)
+    executor.fechar()
+
+
+def teste_executar_rodada_marca_falha_quando_salvar_resultado_estoura_excecao():
+    """Forca salvar_resultado a falhar (violando o UNIQUE de resultados.rodada_id
+    com um resultado pre-inserido) para exercitar o caminho de falha de
+    executar_rodada, que tem que marcar a rodada como falha e repropagar."""
+    executor = _criar_executor()
+    rodada_id = executor.banco.registrar_rodada(ConfiguracaoDaRodada(
+        semente=1,
+        estrategia=Estrategia.E2,
+        perfil_de_carga=PerfilDeCarga.COMERCIAL,
+        tempo_limite_de_suspensao_segundos=60.0,
+        margem_de_conservadorismo=1.0,
+    ))
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO resultados (rodada_id, custo_total, custo_do_banco_ligado,
+               custo_da_espera_por_cold_start, numero_de_cold_starts, numero_de_requisicoes,
+               tempo_total_ativo_segundos, tempo_total_de_espera_segundos,
+               latencia_media_segundos, latencia_maxima_segundos, percentual_de_cold_starts)
+               VALUES (%s, 1.0, 1.0, 0.0, 0, 1, 1.0, 0.0, 0.0, 0.0, 0.0)""",
+            (rodada_id,),
+        )
+    executor.banco.conexao.commit()
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    with pytest.raises(Exception):
+        executor.executar_rodada(pendentes[0]["id"], pendentes[0])
+    falhas = executor.banco.buscar_rodadas_com_falha()
+    assert len(falhas) == 1
+    executor.fechar()
+
+
+def teste_executar_todas_as_pendentes_marca_lote_inteiro_como_falha_quando_escrita_estoura():
+    """Se salvar_resultados_em_lote falhar (aqui, violando o UNIQUE de
+    resultados.rodada_id com um resultado pre-existente para uma das
+    rodadas do lote), o lote inteiro tem que ser marcado como falha em vez
+    de travar ou perder silenciosamente os resultados ja computados."""
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[1],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    pendentes = executor.banco.buscar_rodadas_pendentes()
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO resultados (rodada_id, custo_total, custo_do_banco_ligado,
+               custo_da_espera_por_cold_start, numero_de_cold_starts, numero_de_requisicoes,
+               tempo_total_ativo_segundos, tempo_total_de_espera_segundos,
+               latencia_media_segundos, latencia_maxima_segundos, percentual_de_cold_starts)
+               VALUES (%s, 1.0, 1.0, 0.0, 0, 1, 1.0, 0.0, 0.0, 0.0, 0.0)""",
+            (pendentes[0]["id"],),
+        )
+    executor.banco.conexao.commit()
+    resumo = executor.executar_todas_as_pendentes()
+    assert resumo["concluidas"] == 0
+    assert resumo["falhas"] == 1
+    executor.fechar()
+
+
+def teste_executar_todas_sequencialmente():
+    executor = _criar_executor()
+    configuracoes = executor.gerar_grade_de_simulacao(
+        sementes=[1, 2],
+        estrategias=[Estrategia.E1],
+        perfis=[PerfilDeCarga.COMERCIAL],
+        tempos_limite=[60.0],
+        margens=[1.0],
+        cenarios_de_cold_start=[CenarioDeColdStart.MODERADO],
+        modelos_preditivos=[ModeloPreditivo.RANDOM_FOREST],
+        horas_simuladas=24,
+    )
+    executor.registrar_grade(configuracoes)
+    resumo = executor.executar_todas_sequencialmente()
+    assert resumo["total"] == 2
+    assert resumo["concluidas"] == 2
+    assert resumo["falhas"] == 0
+    executor.fechar()
+
+
+def teste_executar_todas_sequencialmente_conta_falhas():
+    executor = _criar_executor()
+    with executor.banco.conexao.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO rodadas (semente, estrategia, perfil_de_carga,
+               horas_simuladas, margem_de_conservadorismo,
+               tempo_limite_de_suspensao_segundos)
+               VALUES (1, 'scale_to_zero', 'perfil_que_nao_existe', 24, 1.0, 60.0)""",
+        )
+    executor.banco.conexao.commit()
+    resumo = executor.executar_todas_sequencialmente()
+    assert resumo["total"] == 1
+    assert resumo["concluidas"] == 0
+    assert resumo["falhas"] == 1
+    executor.fechar()
+
+
+def teste_executar_rodada_isolada_retorna_resultado_em_caso_de_sucesso():
+    from motor.executor import _executar_rodada_isolada
+
+    configuracao_dict = {
+        "semente": 1,
+        "estrategia": "sempre_ligado",
+        "perfil_de_carga": "pico_comercial",
+        "horas_simuladas": 24,
+        "margem_de_conservadorismo": 1.0,
+        "tempo_limite_de_suspensao_segundos": 60.0,
+    }
+    rodada_id, resultado, eventos_json, erro = _executar_rodada_isolada((99, configuracao_dict, None))
+    assert rodada_id == 99
+    assert resultado is not None
+    assert resultado.numero_de_cold_starts == 0
+    assert eventos_json != ""
+    assert erro == ""
+
+
+def teste_executar_rodada_isolada_retorna_erro_em_caso_de_falha():
+    from motor.executor import _executar_rodada_isolada
+
+    configuracao_dict = {
+        "semente": 1,
+        "estrategia": "scale_to_zero",
+        "perfil_de_carga": "perfil_que_nao_existe",
+        "horas_simuladas": 24,
+        "margem_de_conservadorismo": 1.0,
+        "tempo_limite_de_suspensao_segundos": 60.0,
+    }
+    rodada_id, resultado, eventos_json, erro = _executar_rodada_isolada((99, configuracao_dict, None))
+    assert rodada_id == 99
+    assert resultado is None
+    assert eventos_json == ""
+    assert "perfil_que_nao_existe" in erro
