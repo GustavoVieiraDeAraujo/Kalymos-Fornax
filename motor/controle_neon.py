@@ -44,7 +44,8 @@ class ControleDoNeon:
         inicio = time.perf_counter()
         try:
             conexao = psycopg2.connect(self.string_de_conexao, connect_timeout=30)
-            conexao.execute("SELECT 1")
+            with conexao.cursor() as cursor:
+                cursor.execute("SELECT 1")
             conexao.close()
         except psycopg2.OperationalError as erro:
             logger.error("Falha ao conectar durante medicao de cold start: %s", erro)
