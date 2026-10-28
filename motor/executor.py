@@ -307,15 +307,21 @@ class ExecutorDeExperimentos:
         configuracao: ConfiguracaoDaRodada,
         resultado: ResultadoDaRodada,
     ) -> None:
-        """Verifica invariantes basicos do resultado."""
-        if configuracao.estrategia == Estrategia.E1:
-            assert resultado.numero_de_cold_starts == 0, (
-                "E1 (sempre ligado) nao pode ter cold starts"
-            )
-        assert resultado.numero_de_cold_starts >= 0
-        assert resultado.custo_total >= 0
-        assert resultado.numero_de_requisicoes >= 0
-        assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
+        """Verifica invariantes basicos do resultado.
+
+        Usa excecoes explicitas (nao assert) para que a validacao nunca seja
+        pulada, mesmo se o processo for iniciado com PYTHONOPTIMIZE/-O.
+        """
+        if configuracao.estrategia == Estrategia.E1 and resultado.numero_de_cold_starts != 0:
+            raise ValueError("E1 (sempre ligado) nao pode ter cold starts")
+        if resultado.numero_de_cold_starts < 0:
+            raise ValueError("numero_de_cold_starts nao pode ser negativo")
+        if resultado.custo_total < 0:
+            raise ValueError("custo_total nao pode ser negativo")
+        if resultado.numero_de_requisicoes < 0:
+            raise ValueError("numero_de_requisicoes nao pode ser negativo")
+        if resultado.numero_de_cold_starts > resultado.numero_de_requisicoes:
+            raise ValueError("numero_de_cold_starts nao pode exceder numero_de_requisicoes")
 
     def executar_todas_as_pendentes(
         self,
