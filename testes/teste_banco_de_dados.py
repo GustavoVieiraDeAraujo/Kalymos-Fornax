@@ -2,6 +2,8 @@
 
 import os
 
+import pytest
+
 from motor.modelos import (
     Estrategia,
     PerfilDeCarga,
@@ -185,3 +187,86 @@ def teste_registrar_heartbeat():
     banco.registrar_heartbeat(rodada_id, 50.0, "metade concluida")
     banco.registrar_heartbeat(rodada_id, 100.0, "finalizada")
     banco.fechar()
+
+
+def teste_registrar_rodadas_em_lote():
+    banco = _criar_banco_temporario()
+    configuracoes = [_configuracao_padrao(), _configuracao_padrao()]
+    quantidade = banco.registrar_rodadas_em_lote(configuracoes)
+    assert quantidade == 2
+    assert banco.contar_por_estado() == {"pendente": 2}
+    banco.fechar()
+
+
+def teste_registrar_rodadas_em_lote_com_lista_vazia():
+    banco = _criar_banco_temporario()
+    assert banco.registrar_rodadas_em_lote([]) == 0
+    banco.fechar()
+
+
+def teste_salvar_resultados_em_lote():
+    banco = _criar_banco_temporario()
+    id_a = banco.registrar_rodada(_configuracao_padrao())
+    id_b = banco.registrar_rodada(_configuracao_padrao())
+    banco.marcar_como_executando(id_a)
+    banco.marcar_como_executando(id_b)
+    triplas = [
+        (id_a, ResultadoDaRodada(numero_de_requisicoes=1, custo_total=1.0), "[]"),
+        (id_b, ResultadoDaRodada(numero_de_requisicoes=2, custo_total=2.0), "[]"),
+    ]
+    banco.salvar_resultados_em_lote(triplas)
+    todos = banco.buscar_todos_os_resultados()
+    assert len(todos) == 2
+    assert banco.contar_por_estado() == {"concluida": 2}
+    banco.fechar()
+
+
+def teste_salvar_resultados_em_lote_com_lista_vazia():
+    banco = _criar_banco_temporario()
+    banco.salvar_resultados_em_lote([])
+    assert banco.buscar_todos_os_resultados() == []
+    banco.fechar()
+
+
+def teste_marcar_varias_como_falha():
+    banco = _criar_banco_temporario()
+    id_a = banco.registrar_rodada(_configuracao_padrao())
+    id_b = banco.registrar_rodada(_configuracao_padrao())
+    banco.marcar_como_executando(id_a)
+    banco.marcar_como_executando(id_b)
+    banco.marcar_varias_como_falha([(id_a, "erro a"), (id_b, "erro b")])
+    falhas = banco.buscar_rodadas_com_falha()
+    assert len(falhas) == 2
+    banco.fechar()
+
+
+def teste_marcar_varias_como_falha_com_lista_vazia():
+    banco = _criar_banco_temporario()
+    banco.marcar_varias_como_falha([])
+    assert banco.buscar_rodadas_com_falha() == []
+    banco.fechar()
+
+
+@pytest.mark.parametrize(
+    "chamada",
+    [
+        lambda banco: banco.registrar_rodada(_configuracao_padrao()),
+        lambda banco: banco.registrar_rodadas_em_lote([_configuracao_padrao()]),
+        lambda banco: banco.marcar_como_executando(1),
+        lambda banco: banco.registrar_heartbeat(1, 50.0),
+        lambda banco: banco.salvar_resultado(1, ResultadoDaRodada(), "[]"),
+        lambda banco: banco.salvar_resultados_em_lote([(1, ResultadoDaRodada(), "[]")]),
+        lambda banco: banco.marcar_como_falha(1),
+        lambda banco: banco.marcar_varias_como_falha([(1, "erro")]),
+        lambda banco: banco.recuperar_rodadas_presas(),
+    ],
+)
+def teste_rollback_ao_falhar_com_conexao_fechada(chamada):
+    """As escritas tem que propagar o erro (e chamar rollback) em vez de
+    deixar a conexao num estado inconsistente quando algo da errado no meio
+    da transacao. Fechar a conexao antes e uma forma simples e deterministica
+    de forcar esse caminho de erro em qualquer uma das escritas."""
+    banco = _criar_banco_temporario()
+    banco.conexao.close()
+    with pytest.raises(Exception):
+        chamada(banco)
