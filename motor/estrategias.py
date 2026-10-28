@@ -267,15 +267,27 @@ def executar_pre_aquecimento_adaptativo(
     antecedencia_do_pre_aquecimento: float = 0.8,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
-    """E4a: preditor estima proxima chegada e pre-aquece o banco antes."""
+    """E4a: preditor estima proxima chegada e pre-aquece o banco antes.
+
+    ativo_ate so avanca com chegadas reais; uma pre-aquecimento previsto que
+    comeca depois de um gap nunca "pula" o gap fazendo ativo_ate saltar para a
+    frente (isso faria uma chegada real que cai justamente nesse gap ser
+    classificada erradamente como banco_estava_ativo). A janela de
+    pre-aquecimento e checada separadamente em janelas_de_pre_aquecimento, e o
+    tempo ativo total e calculado mesclando todas as janelas ao final.
+    """
     eventos = []
     ativo_ate = -1e18
-    tempo_total_ativo = 0.0
+    janelas: list[tuple[float, float]] = []
+    janelas_de_pre_aquecimento: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
     previsoes_corretas = 0
     previsoes_totais = 0
     for indice, instante in enumerate(chegadas):
-        if instante <= ativo_ate:
+        coberto_por_pre_aquecimento = any(
+            inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
+        )
+        if instante <= ativo_ate or coberto_por_pre_aquecimento:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
@@ -290,7 +302,7 @@ def executar_pre_aquecimento_adaptativo(
             )
         eventos.append(evento)
         novo_fim = instante + tempo_limite_de_suspensao
-        tempo_total_ativo += max(0.0, novo_fim - max(ativo_ate, instante))
+        janelas.append((instante, novo_fim))
         ativo_ate = max(ativo_ate, novo_fim)
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
@@ -304,8 +316,9 @@ def executar_pre_aquecimento_adaptativo(
             inicio_do_pre_aquecimento = proxima_chegada_prevista - antecedencia_do_pre_aquecimento
             if inicio_do_pre_aquecimento > ativo_ate:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
-                tempo_total_ativo += fim_do_pre_aquecimento - inicio_do_pre_aquecimento
-                ativo_ate = fim_do_pre_aquecimento
+                janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
+                janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
+    tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
     acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
 
@@ -370,15 +383,26 @@ def executar_bidirecional(
     antecedencia_do_pre_aquecimento: float = 0.8,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
-    """E4c: combina pre-aquecimento adaptativo (E4a) com desligamento ativo (E4b)."""
+    """E4c: combina pre-aquecimento adaptativo (E4a) com desligamento ativo (E4b).
+
+    Assim como em E4a, ativo_ate so avanca com chegadas reais (ou encolhe com o
+    desligamento antecipado, que e seguro por so tornar a classificacao mais
+    conservadora). Uma pre-aquecimento previsto nunca faz ativo_ate saltar
+    sobre um gap; a cobertura dele e checada separadamente em
+    janelas_de_pre_aquecimento.
+    """
     eventos = []
     ativo_ate = -1e18
     janelas: list[tuple[float, float]] = []
+    janelas_de_pre_aquecimento: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
     previsoes_corretas = 0
     previsoes_totais = 0
     for indice, instante in enumerate(chegadas):
-        if instante <= ativo_ate:
+        coberto_por_pre_aquecimento = any(
+            inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
+        )
+        if instante <= ativo_ate or coberto_por_pre_aquecimento:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
@@ -414,7 +438,7 @@ def executar_bidirecional(
             if inicio_do_pre_aquecimento > ativo_ate:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
-                ativo_ate = fim_do_pre_aquecimento
+                janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
     acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
@@ -430,13 +454,25 @@ def executar_sinal_explicito(
     gerador_de_ruido: random.Random | None = None,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
-    """E5: usa informacao externa conhecida de antemao (oraculo com ruido opcional)."""
+    """E5: usa informacao externa conhecida de antemao (oraculo com ruido opcional).
+
+    Mesma correcao aplicada a E4a/E4c: o pre-aquecimento baseado no sinal (com
+    ruido/falha) nunca faz ativo_ate saltar sobre um gap, o que classificaria
+    errado uma chegada real que cai justamente nesse intervalo. Hoje
+    desvio_do_ruido_segundos e probabilidade_de_falha_do_sinal sao sempre 0 na
+    grade real (o sinal e sempre exato), mas a correcao evita o bug se algum
+    dia esses parametros forem variados.
+    """
     eventos = []
     ativo_ate = -1e18
-    tempo_total_ativo = 0.0
+    janelas: list[tuple[float, float]] = []
+    janelas_de_pre_aquecimento: list[tuple[float, float]] = []
     gerador_ruido = gerador_de_ruido or gerador
     for indice, instante in enumerate(chegadas):
-        if instante <= ativo_ate:
+        coberto_por_pre_aquecimento = any(
+            inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
+        )
+        if instante <= ativo_ate or coberto_por_pre_aquecimento:
             evento = EventoDeRequisicao(
                 instante_segundos=instante,
                 banco_estava_ativo=True,
@@ -451,7 +487,7 @@ def executar_sinal_explicito(
             )
         eventos.append(evento)
         novo_fim = instante + tempo_limite_de_suspensao
-        tempo_total_ativo += max(0.0, novo_fim - max(ativo_ate, instante))
+        janelas.append((instante, novo_fim))
         ativo_ate = max(ativo_ate, novo_fim)
         if indice + 1 < len(chegadas):
             proxima_chegada_real = chegadas[indice + 1]
@@ -466,10 +502,11 @@ def executar_sinal_explicito(
             inicio_do_pre_aquecimento = chegada_prevista - antecedencia_do_pre_aquecimento
             if inicio_do_pre_aquecimento > ativo_ate:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
-                tempo_total_ativo += fim_do_pre_aquecimento - inicio_do_pre_aquecimento
-                ativo_ate = fim_do_pre_aquecimento
+                janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
+                janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
             elif chegada_prevista + tempo_limite_de_suspensao > ativo_ate:
                 extensao = chegada_prevista + tempo_limite_de_suspensao
-                tempo_total_ativo += extensao - ativo_ate
+                janelas.append((ativo_ate, extensao))
                 ativo_ate = extensao
+    tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
     return _construir_resultado(eventos, tempo_total_ativo)
