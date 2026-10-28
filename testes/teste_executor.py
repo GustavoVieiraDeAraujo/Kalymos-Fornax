@@ -4,11 +4,15 @@ import os
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
 from motor.modelos import (
     Estrategia,
     PerfilDeCarga,
     CenarioDeColdStart,
     ModeloPreditivo,
+    ConfiguracaoDaRodada,
+    ResultadoDaRodada,
 )
 from motor.executor import ExecutorDeExperimentos
 
@@ -486,4 +490,34 @@ def teste_metricas_derivadas_presentes():
     assert resultado.numero_de_transicoes_frio_quente >= 0
     assert resultado.maior_sequencia_sem_cold_start >= 0
     assert resultado.custo_normalizado_por_requisicao > 0
+    executor.fechar()
+
+
+def teste_validar_resultado_rejeita_cold_start_em_e1():
+    executor = _criar_executor()
+    configuracao = ConfiguracaoDaRodada(
+        semente=1,
+        estrategia=Estrategia.E1,
+        perfil_de_carga=PerfilDeCarga.COMERCIAL,
+        tempo_limite_de_suspensao_segundos=60.0,
+        margem_de_conservadorismo=1.0,
+    )
+    resultado_invalido = ResultadoDaRodada(numero_de_cold_starts=1, numero_de_requisicoes=10)
+    with pytest.raises(ValueError):
+        executor._validar_resultado(configuracao, resultado_invalido)
+    executor.fechar()
+
+
+def teste_validar_resultado_rejeita_cold_starts_acima_das_requisicoes():
+    executor = _criar_executor()
+    configuracao = ConfiguracaoDaRodada(
+        semente=1,
+        estrategia=Estrategia.E2,
+        perfil_de_carga=PerfilDeCarga.COMERCIAL,
+        tempo_limite_de_suspensao_segundos=60.0,
+        margem_de_conservadorismo=1.0,
+    )
+    resultado_invalido = ResultadoDaRodada(numero_de_cold_starts=11, numero_de_requisicoes=10)
+    with pytest.raises(ValueError):
+        executor._validar_resultado(configuracao, resultado_invalido)
     executor.fechar()
