@@ -55,7 +55,10 @@ def teste_medir_cold_start_com_banco_suspenso(mock_connect):
         chamadas[0] += 1
         if chamadas[0] == 1:
             raise psycopg2.OperationalError("banco suspenso")
-        mock_conn = MagicMock()
+        # spec=connection garante que o teste quebra se o codigo chamar um
+        # metodo que so existe em cursor (como .execute) direto na conexao.
+        mock_conn = MagicMock(spec=psycopg2.extensions.connection)
+        mock_conn.cursor.return_value.__enter__.return_value = MagicMock(spec=psycopg2.extensions.cursor)
         return mock_conn
 
     mock_connect.side_effect = efeito_lateral
