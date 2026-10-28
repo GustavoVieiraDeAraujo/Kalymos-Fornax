@@ -369,7 +369,7 @@ class ExecutorDeExperimentos:
                     concluidas += len(lote_de_sucesso)
                 except Exception as erro_salvamento:
                     banco_de_escrita.marcar_varias_como_falha(
-                        [(rid, str(erro_salvamento)) for rid, _ in lote_de_sucesso],
+                        [(rid, str(erro_salvamento)) for rid, _, _ in lote_de_sucesso],
                     )
                     falhas += len(lote_de_sucesso)
                 lote_de_sucesso.clear()
