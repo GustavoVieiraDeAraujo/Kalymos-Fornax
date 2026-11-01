@@ -130,14 +130,27 @@ def carregar_trace_alibaba_pai(
     caminho_do_csv: Path,
     identificador_do_usuario: str,
 ) -> list[float]:
-    """Le o trace real do Alibaba PAI e retorna os instantes de chegada em segundos."""
+    """Le o trace real do Alibaba PAI (pai_job_table.csv, cluster-trace-gpu-v2020)
+    e retorna os instantes de chegada em segundos, normalizados para comecar em
+    t=0.
+
+    O arquivo NAO tem linha de cabecalho -- e preciso ler por posicao, nao por
+    nome de coluna (confirmado contra o schema documentado em
+    poc-prewarming/data/README_SELECAO.md e a leitura ja validada em
+    poc-prewarming/simulate_real_trace_alibaba.py): coluna 2 (indice 0) e o
+    usuario, coluna 4 e o start_time. Usar csv.DictReader aqui tratava a
+    primeira linha de dados como cabecalho e nunca encontrava uma coluna
+    chamada "user"/"start_time", entao sempre retornava uma lista vazia.
+    """
     chegadas = []
     with open(caminho_do_csv, newline="") as arquivo:
-        leitor = csv.DictReader(arquivo)
+        leitor = csv.reader(arquivo)
         for linha in leitor:
-            if linha.get("user") == identificador_do_usuario:
-                instante = float(linha["start_time"])
-                chegadas.append(instante)
+            if len(linha) >= 5 and linha[2] == identificador_do_usuario and linha[4]:
+                try:
+                    chegadas.append(float(linha[4]))
+                except ValueError:
+                    continue
     chegadas.sort()
     if not chegadas:
         return chegadas
