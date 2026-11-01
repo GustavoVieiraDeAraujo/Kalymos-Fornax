@@ -44,14 +44,22 @@ def _mesclar_janelas_de_atividade(janelas: list[tuple[float, float]]) -> float:
 
 
 def _calcular_metricas_derivadas(eventos: list[EventoDeRequisicao]) -> dict:
-    """Calcula percentis, transicoes e sequencias a partir dos eventos."""
-    latencias_de_cold_start = [
-        evento.latencia_cold_start_segundos
-        for evento in eventos
-        if evento.houve_cold_start
-    ]
-    if latencias_de_cold_start:
-        array_latencias = np.array(latencias_de_cold_start)
+    """Calcula percentis, transicoes e sequencias a partir dos eventos.
+
+    Os percentis (p50/p90/p95/p99) sao sobre a latencia de TODAS as
+    requisicoes, nao so as que tiveram cold start -- e a "latencia P95 de
+    todas as consultas" da hipotese central do pre-projeto. latencia_cold_start_segundos
+    ja e 0.0 por padrao pra requisicoes quentes (EventoDeRequisicao), entao
+    isso ja representa corretamente "latencia adicional por cold start"
+    por requisicao sem precisar inventar uma latencia base de query quente:
+    quando a maioria das requisicoes e quente, os percentis baixos ficam
+    proximos de 0, como deveria ser. Antes, filtrar so os eventos com cold
+    start inflava artificialmente os percentis (e mascarava exatamente os
+    casos em que uma estrategia reduz bem a frequencia de cold starts, que
+    sao os casos que mais interessam pra validar a hipotese)."""
+    latencias_de_todas_as_requisicoes = [evento.latencia_cold_start_segundos for evento in eventos]
+    if latencias_de_todas_as_requisicoes:
+        array_latencias = np.array(latencias_de_todas_as_requisicoes)
         percentil_50 = float(np.percentile(array_latencias, 50))
         percentil_90 = float(np.percentile(array_latencias, 90))
         percentil_95 = float(np.percentile(array_latencias, 95))
@@ -275,6 +283,21 @@ def executar_pre_aquecimento_adaptativo(
     classificada erradamente como banco_estava_ativo). A janela de
     pre-aquecimento e checada separadamente em janelas_de_pre_aquecimento, e o
     tempo ativo total e calculado mesclando todas as janelas ao final.
+
+    So agenda uma NOVA janela de pre-aquecimento se o alvo previsto
+    (proxima_chegada_prevista) ainda NAO estiver coberto por ativo_ate ou por
+    alguma janela de pre-aquecimento ja agendada. Sem essa checagem, um
+    preditor que super-estima o proximo gap (ex: preve +500s quando o real e
+    +30s) reagendaria uma nova janela de ~S segundos a CADA chegada seguinte
+    (porque ativo_ate so reflete a chegada real, nunca a previsao), e essas
+    janelas se acumulariam sem limite, gerando tempo_total_ativo muito maior
+    que a propria duracao simulada da rodada. Checar cobertura do ALVO (em vez
+    de um "high-water mark" monotonico da ultima janela agendada) garante que
+    uma previsao nova e mais precisa nunca fica bloqueada por um compromisso
+    antigo e errado que ainda nao expirou. A classificacao de chegadas reais
+    como quentes continua feita exclusivamente por janelas_de_pre_aquecimento
+    (via coberto_por_pre_aquecimento), entao essa mudanca nao reintroduz o bug
+    de ativo_ate pulando um gap real.
     """
     eventos = []
     ativo_ate = -1e18
@@ -313,8 +336,15 @@ def executar_pre_aquecimento_adaptativo(
                 erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
                 if erro_relativo < 0.3:
                     previsoes_corretas += 1
+            # So vale a pena pre-aquecer para uma chegada que ainda pode
+            # acontecer dentro desta rodada; uma previsao alem da ultima
+            # chegada real (chegadas[-1]) nunca sera confirmada por nada e so
+            # infla tempo_total_ativo com uma janela fantasma no fim da rodada.
+            alvo_ja_coberto = proxima_chegada_prevista <= ativo_ate or any(
+                inicio <= proxima_chegada_prevista <= fim for inicio, fim in janelas_de_pre_aquecimento
+            )
             inicio_do_pre_aquecimento = proxima_chegada_prevista - antecedencia_do_pre_aquecimento
-            if inicio_do_pre_aquecimento > ativo_ate:
+            if proxima_chegada_prevista <= chegadas[-1] and not alvo_ja_coberto:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
                 janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
@@ -328,15 +358,30 @@ def executar_desligamento_ativo(
     tempo_limite_de_suspensao: float,
     gerador: random.Random,
     funcao_de_previsao: Callable[[list[float], float], float | None],
+    margem_de_conservadorismo: float = 0.0,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
-    """E4b: preditor estima gap longo e desliga o banco antes do timeout."""
+    """E4b: preditor estima gap longo e desliga o banco antes do timeout.
+
+    O limiar de decisao e `S + tau` (tempo_limite_de_suspensao +
+    margem_de_conservadorismo), conforme o pre-projeto: desliga so quando o
+    gap previsto supera o timeout passivo por uma margem de seguranca.
+    acuracia_do_preditor aqui e a PRECISAO DAS DECISOES DE DESLIGAMENTO --
+    dos casos em que o sistema decidiu desligar antecipadamente, qual fracao
+    tinha gap_real >= S (ou seja, o desligamento nao causou um cold start que
+    o timeout passivo teria evitado). Isso e deliberadamente diferente de
+    "a previsao bateu com a chegada real dentro de 30%": a metrica
+    operacional relevante aqui e assimetrica (um falso positivo de
+    desligamento custa um cold start evitavel; nao desligar quando poderia so
+    perde uma economia), entao so avalia as decisoes que de fato acionaram o
+    desligamento.
+    """
     eventos = []
     ativo_ate = -1e18
     janelas: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
-    previsoes_corretas = 0
-    previsoes_totais = 0
+    decisoes_de_desligamento_corretas = 0
+    decisoes_de_desligamento_totais = 0
     for indice, instante in enumerate(chegadas):
         if instante <= ativo_ate:
             evento = EventoDeRequisicao(
@@ -358,20 +403,22 @@ def executar_desligamento_ativo(
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None:
-            previsoes_totais += 1
-            if indice + 1 < len(chegadas):
-                proxima_real = chegadas[indice + 1]
-                erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
-                if erro_relativo < 0.3:
-                    previsoes_corretas += 1
             intervalo_previsto = proxima_chegada_prevista - instante
-            if intervalo_previsto > tempo_limite_de_suspensao * 2:
+            if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
+                if indice + 1 < len(chegadas):
+                    gap_real = chegadas[indice + 1] - instante
+                    decisoes_de_desligamento_totais += 1
+                    if gap_real >= tempo_limite_de_suspensao:
+                        decisoes_de_desligamento_corretas += 1
                 desligamento_antecipado = instante + 1.0
                 if desligamento_antecipado < ativo_ate:
                     janelas[-1] = (instante, desligamento_antecipado)
                     ativo_ate = desligamento_antecipado
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
+    acuracia = (
+        decisoes_de_desligamento_corretas / decisoes_de_desligamento_totais
+        if decisoes_de_desligamento_totais > 0 else None
+    )
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
 
 
@@ -381,6 +428,7 @@ def executar_bidirecional(
     gerador: random.Random,
     funcao_de_previsao: Callable[[list[float], float], float | None],
     antecedencia_do_pre_aquecimento: float = 0.8,
+    margem_de_conservadorismo: float = 0.0,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
 ) -> ResultadoDaRodada:
     """E4c: combina pre-aquecimento adaptativo (E4a) com desligamento ativo (E4b).
@@ -389,15 +437,21 @@ def executar_bidirecional(
     desligamento antecipado, que e seguro por so tornar a classificacao mais
     conservadora). Uma pre-aquecimento previsto nunca faz ativo_ate saltar
     sobre um gap; a cobertura dele e checada separadamente em
-    janelas_de_pre_aquecimento.
+    janelas_de_pre_aquecimento (so agenda nova janela se o alvo previsto ainda
+    nao estiver coberto; ver docstring de executar_pre_aquecimento_adaptativo
+    para o cenario de acumulo sem limite que isso evita).
+
+    O limiar de desligamento e `S + tau`, e acuracia_do_preditor e a precisao
+    das decisoes de desligamento, exatamente como em executar_desligamento_ativo
+    (ver docstring de la para a justificativa).
     """
     eventos = []
     ativo_ate = -1e18
     janelas: list[tuple[float, float]] = []
     janelas_de_pre_aquecimento: list[tuple[float, float]] = []
     historico_de_chegadas: list[float] = []
-    previsoes_corretas = 0
-    previsoes_totais = 0
+    decisoes_de_desligamento_corretas = 0
+    decisoes_de_desligamento_totais = 0
     for indice, instante in enumerate(chegadas):
         coberto_por_pre_aquecimento = any(
             inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
@@ -422,25 +476,33 @@ def executar_bidirecional(
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None:
-            previsoes_totais += 1
-            if indice + 1 < len(chegadas):
-                proxima_real = chegadas[indice + 1]
-                erro_relativo = abs(proxima_chegada_prevista - proxima_real) / max(1.0, proxima_real - instante)
-                if erro_relativo < 0.3:
-                    previsoes_corretas += 1
             intervalo_previsto = proxima_chegada_prevista - instante
-            if intervalo_previsto > tempo_limite_de_suspensao * 2:
+            if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
+                if indice + 1 < len(chegadas):
+                    gap_real = chegadas[indice + 1] - instante
+                    decisoes_de_desligamento_totais += 1
+                    if gap_real >= tempo_limite_de_suspensao:
+                        decisoes_de_desligamento_corretas += 1
                 desligamento_antecipado = instante + 1.0
                 if desligamento_antecipado < ativo_ate:
                     janelas[-1] = (instante, desligamento_antecipado)
                     ativo_ate = desligamento_antecipado
+            # Mesmo raciocinio de executar_pre_aquecimento_adaptativo: nao
+            # agenda pre-aquecimento para uma previsao alem da ultima chegada
+            # real da rodada, nem se o alvo ja estiver coberto.
+            alvo_ja_coberto = proxima_chegada_prevista <= ativo_ate or any(
+                inicio <= proxima_chegada_prevista <= fim for inicio, fim in janelas_de_pre_aquecimento
+            )
             inicio_do_pre_aquecimento = proxima_chegada_prevista - antecedencia_do_pre_aquecimento
-            if inicio_do_pre_aquecimento > ativo_ate:
+            if proxima_chegada_prevista <= chegadas[-1] and not alvo_ja_coberto:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
                 janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = (previsoes_corretas / previsoes_totais) if previsoes_totais > 0 else None
+    acuracia = (
+        decisoes_de_desligamento_corretas / decisoes_de_desligamento_totais
+        if decisoes_de_desligamento_totais > 0 else None
+    )
     return _construir_resultado(eventos, tempo_total_ativo, acuracia)
 
 
@@ -499,8 +561,11 @@ def executar_sinal_explicito(
             else:
                 ruido = 0.0
             chegada_prevista = proxima_chegada_real + ruido
+            alvo_ja_coberto = chegada_prevista <= ativo_ate or any(
+                inicio <= chegada_prevista <= fim for inicio, fim in janelas_de_pre_aquecimento
+            )
             inicio_do_pre_aquecimento = chegada_prevista - antecedencia_do_pre_aquecimento
-            if inicio_do_pre_aquecimento > ativo_ate:
+            if not alvo_ja_coberto and inicio_do_pre_aquecimento > ativo_ate:
                 fim_do_pre_aquecimento = inicio_do_pre_aquecimento + tempo_limite_de_suspensao
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
                 janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
