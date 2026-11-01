@@ -96,12 +96,19 @@ def _previsor_que_subestima_chegada_em_200(historico, instante):
 
 
 def teste_e4a_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
-    """Regressao: antes da correcao, o pre-aquecimento previsto para t=299.2
-    fazia ativo_ate saltar na hora (sem passar pelo gap [260, 299.2]), e a
-    chegada real em t=280 (que cai nesse gap) era erradamente classificada
-    como banco_estava_ativo=True. O cold start verdadeiro em t=280 tem que
-    ser contado, e o tempo ativo tem que bater com a mesclagem correta das
-    janelas (249.2s), nao com a soma incremental antiga (230.0s)."""
+    """Regressao: antes da correcao original, o pre-aquecimento previsto para
+    t=299.2 fazia ativo_ate saltar na hora (sem passar pelo gap [260, 299.2]),
+    e a chegada real em t=280 (que cai nesse gap) era erradamente classificada
+    como banco_estava_ativo=True. O cold start verdadeiro em t=280 tem que ser
+    contado.
+
+    A previsao do estimulo (t=300) e MAIOR que a ultima chegada real da rodada
+    (t=280) -- ou seja, essa previsao nunca seria confirmada por nenhuma
+    chegada real dentro desta rodada. Por isso a janela de pre-aquecimento
+    correspondente nao e mais agendada (correcao do bug de janela fantasma
+    alem do fim da rodada), e o tempo ativo bate com a soma pura das janelas
+    reais (0-110, 200-260, 280-340 mescladas = 230.0s), sem nenhuma janela de
+    pre-aquecimento somada por cima."""
     chegadas = [0.0, 50.0, 200.0, 280.0]
     resultado = executar_pre_aquecimento_adaptativo(
         chegadas, 60.0, random.Random(42), _previsor_que_subestima_chegada_em_200,
@@ -109,7 +116,7 @@ def teste_e4a_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
     )
     assert resultado.numero_de_cold_starts == 3
     assert resultado.eventos[3].houve_cold_start is True
-    assert abs(resultado.tempo_total_ativo_segundos - 249.2) < 0.01
+    assert abs(resultado.tempo_total_ativo_segundos - 230.0) < 0.01
 
 
 def teste_e4c_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
@@ -120,6 +127,66 @@ def teste_e4c_nao_classifica_chegada_real_dentro_do_gap_como_ativa():
     )
     assert resultado.numero_de_cold_starts == 3
     assert resultado.eventos[3].houve_cold_start is True
+
+
+def _previsor_que_sempre_superestima_em_500(historico, instante_atual):
+    return instante_atual + 500.0
+
+
+def teste_e4a_preditor_que_superestima_nao_acumula_janelas_sem_limite():
+    """Regressao: um preditor que SEMPRE erra pra cima (preve +500s quando o
+    gap real e so +30s) reagendava uma nova janela de pre-aquecimento de ~S
+    segundos a CADA chegada seguinte, porque so ativo_ate era checado (nunca
+    refletia a previsao em si) e nenhuma janela antiga era descartada. Isso
+    acumulava tempo_total_ativo muito maior que a propria duracao da rodada
+    (chegando a ultrapassar o ultimo instante simulado). Com a correcao
+    (so agenda se o alvo previsto ainda nao estiver coberto, e nunca para um
+    alvo alem da ultima chegada real), o pior caso aqui degrada
+    graciosamente para o mesmo tempo ativo de E2 (o preditor nao ajuda, mas
+    tambem nao piora)."""
+    chegadas = [i * 30.0 for i in range(50)]
+    resultado_e4a = executar_pre_aquecimento_adaptativo(
+        chegadas, 120.0, random.Random(42), _previsor_que_sempre_superestima_em_500,
+    )
+    resultado_e2 = executar_scale_to_zero(chegadas, 120.0, random.Random(42))
+    assert resultado_e4a.tempo_total_ativo_segundos == resultado_e2.tempo_total_ativo_segundos
+    assert resultado_e4a.tempo_total_ativo_segundos <= chegadas[-1] + 120.0
+
+
+def teste_percentis_de_latencia_sao_sobre_todas_as_requisicoes():
+    """A hipotese central do pre-projeto fala em 'latencia P95 de todas as
+    consultas', nao so das que tiveram cold start. Com so 1 cold start em 20
+    requisicoes (95% quentes, latencia 0.0), o p95 tem que ficar bem abaixo
+    da latencia do cold start -- do contrario a filtragem antiga (so cold
+    starts) estaria mascarando exatamente o caso de uma estrategia boa (poucos
+    cold starts)."""
+    chegadas = [i * 1000.0 for i in range(20)]
+    resultado = executar_scale_to_zero(chegadas, 1e9, random.Random(42))
+    assert resultado.numero_de_cold_starts == 1
+    assert resultado.latencia_p95_segundos < resultado.latencia_maxima_segundos
+    assert resultado.latencia_p50_segundos == 0.0
+
+
+def teste_e4a_preditor_perfeito_tem_tempo_ativo_apenas_ligeiramente_maior():
+    """Com um preditor perfeito (sempre acerta a proxima chegada exata), o
+    pre-aquecimento deve custar so a antecedencia extra por evento coberto,
+    nao dobrar o tempo ativo -- confirma que a correcao do teste anterior nao
+    suprime o pre-aquecimento legitimo quando a previsao e boa."""
+    chegadas = [0.0, 500.0, 1000.0, 1500.0, 2000.0]
+
+    def preditor_perfeito(historico, instante_atual):
+        indice = historico.index(instante_atual)
+        if indice + 1 < len(chegadas):
+            return chegadas[indice + 1]
+        return None
+
+    resultado = executar_pre_aquecimento_adaptativo(
+        chegadas, 120.0, random.Random(42), preditor_perfeito, antecedencia_do_pre_aquecimento=0.8,
+    )
+    resultado_e2 = executar_scale_to_zero(chegadas, 120.0, random.Random(42))
+    assert resultado.numero_de_cold_starts < resultado_e2.numero_de_cold_starts
+    assert resultado.tempo_total_ativo_segundos < resultado_e2.tempo_total_ativo_segundos + 10.0
+    assert resultado.tempo_total_ativo_segundos >= resultado_e2.tempo_total_ativo_segundos
 
 
 def teste_e4b_reduz_custo_em_relacao_a_e2():
