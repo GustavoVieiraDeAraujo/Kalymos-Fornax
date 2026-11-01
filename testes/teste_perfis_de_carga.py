@@ -54,18 +54,26 @@ def teste_reprodutibilidade_com_mesma_semente():
     assert chegadas_a == chegadas_b
 
 
+def _escrever_linha_do_trace(escritor, usuario, start_time):
+    # Schema real do pai_job_table.csv (cluster-trace-gpu-v2020), SEM
+    # cabecalho: job_name, inst_id, user, status, start_time, end_time.
+    # carregar_trace_alibaba_pai le por posicao (indice 2 = user, indice 4 =
+    # start_time), entao o fixture do teste tem que ter essas 6 colunas na
+    # mesma ordem pra exercitar o parser de verdade.
+    escritor.writerow(["job_fake", "inst_fake", usuario, "Running", start_time, ""])
+
+
 def teste_carregar_trace_alibaba_pai():
     import csv
     import tempfile
     from pathlib import Path
     from motor.perfis_de_carga import carregar_trace_alibaba_pai
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, newline="") as arq:
-        escritor = csv.DictWriter(arq, fieldnames=["user", "start_time"])
-        escritor.writeheader()
-        escritor.writerow({"user": "u1", "start_time": "100.0"})
-        escritor.writerow({"user": "u1", "start_time": "200.0"})
-        escritor.writerow({"user": "u2", "start_time": "150.0"})
-        escritor.writerow({"user": "u1", "start_time": "300.0"})
+        escritor = csv.writer(arq)
+        _escrever_linha_do_trace(escritor, "u1", "100.0")
+        _escrever_linha_do_trace(escritor, "u1", "200.0")
+        _escrever_linha_do_trace(escritor, "u2", "150.0")
+        _escrever_linha_do_trace(escritor, "u1", "300.0")
         caminho = Path(arq.name)
     chegadas = carregar_trace_alibaba_pai(caminho, "u1")
     assert len(chegadas) == 3
@@ -81,9 +89,8 @@ def teste_carregar_trace_usuario_inexistente():
     from pathlib import Path
     from motor.perfis_de_carga import carregar_trace_alibaba_pai
     with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, newline="") as arq:
-        escritor = csv.DictWriter(arq, fieldnames=["user", "start_time"])
-        escritor.writeheader()
-        escritor.writerow({"user": "u1", "start_time": "100.0"})
+        escritor = csv.writer(arq)
+        _escrever_linha_do_trace(escritor, "u1", "100.0")
         caminho = Path(arq.name)
     chegadas = carregar_trace_alibaba_pai(caminho, "inexistente")
     assert len(chegadas) == 0
