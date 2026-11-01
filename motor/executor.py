@@ -40,6 +40,22 @@ logger = logging.getLogger(__name__)
 
 TAMANHO_DO_LOTE_DE_ESCRITA = 200
 
+# Usuario do trace real Alibaba PAI (cluster-trace-gpu-v2020, pai_job_table)
+# selecionado e validado em poc-prewarming/data/README_SELECAO.md: 4689 jobs
+# em 61.9 dias (~75.8/dia), mesma ordem de grandeza do padrao sintetico
+# (~65-70/dia), escolhido por filtro objetivo de volume (3000-5000 jobs
+# totais), nao por inspecao visual do resultado.
+IDENTIFICADOR_DO_TRACE_REAL_PADRAO = "b5bf56100cf9"
+
+# Lead time fixo do pre-aquecimento (quantos segundos antes do instante
+# previsto o banco comeca a ser aquecido). Nao e varrido no grid search -- e
+# so grande o bastante pra cobrir o boot do cold start no cenario "moderado"
+# (0.3-0.8s), garantindo que o banco esteja pronto quando a chegada real
+# acontecer. O grid search experimental e sobre S (tempo_limite_de_suspensao)
+# e tau (margem_de_conservadorismo, a margem de seguranca somada a S na
+# decisao de desligar em E4b/E4c).
+ANTECEDENCIA_DE_PRE_AQUECIMENTO_PADRAO_SEGUNDOS = 0.8
+
 
 def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
     return json.dumps([
@@ -123,7 +139,16 @@ def _executar_estrategia_standalone(
             cenario=cenario,
         )
     funcao_de_previsao, _ = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
-    antecedencia = configuracao.margem_de_conservadorismo * 0.8
+    # antecedencia_do_pre_aquecimento (quanto tempo antes do instante previsto
+    # comecar a esquentar o banco) e um parametro de implementacao fixo, nao a
+    # variavel experimental: o grid search do pre-projeto e sobre S e tau (a
+    # margem de seguranca somada a S na decisao de desligar), nao sobre o lead
+    # time do pre-aquecimento. Antes os dois usavam o mesmo campo
+    # (margem_de_conservadorismo), o que tornava S+tau inexistente na pratica
+    # (tau so afetava um lead time de pre-aquecimento irrelevante) e nao
+    # permitia o grid search real sobre tau.
+    antecedencia = ANTECEDENCIA_DE_PRE_AQUECIMENTO_PADRAO_SEGUNDOS
+    margem = configuracao.margem_de_conservadorismo
     if configuracao.estrategia == Estrategia.E4A:
         return executar_pre_aquecimento_adaptativo(
             chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
@@ -132,12 +157,12 @@ def _executar_estrategia_standalone(
     if configuracao.estrategia == Estrategia.E4B:
         return executar_desligamento_ativo(
             chegadas, tempo_limite, gerador, funcao_de_previsao,
-            cenario=cenario,
+            margem_de_conservadorismo=margem, cenario=cenario,
         )
     if configuracao.estrategia == Estrategia.E4C:
         return executar_bidirecional(
             chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
-            cenario=cenario,
+            margem_de_conservadorismo=margem, cenario=cenario,
         )
     if configuracao.estrategia == Estrategia.E5:
         return executar_sinal_explicito(
@@ -186,35 +211,51 @@ class ExecutorDeExperimentos:
                 PerfilDeCarga.NOTURNO,
                 PerfilDeCarga.RAJADA_PERIODICA,
             ]
+            # Os sinteticos acima sao um estagio preliminar (pre-projeto,
+            # secao de evidencias preliminares); o trace real Alibaba PAI e a
+            # base de validacao central da hipotese e precisa estar na grade
+            # sempre que houver um caminho de trace configurado -- antes
+            # ficava disponivel no motor (carregar_trace_alibaba_pai) mas
+            # nunca entrava aqui, entao 0 das rodadas reais rodavam contra
+            # dado real.
+            if self.caminho_do_trace is not None:
+                perfis = perfis + [PerfilDeCarga.TRACE_REAL]
         if tempos_limite is None:
             tempos_limite = [10.0, 30.0, 60.0, 120.0, 300.0, 600.0]
         if margens is None:
-            margens = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+            # Escala em segundos, somada a S na decisao de desligamento de
+            # E4b/E4c (S + tau); so faz sentido nessa escala porque S vai de
+            # 10 a 600s -- a escala antiga (0.25-3.0) era na verdade usada
+            # como multiplicador do lead time de pre-aquecimento, um papel
+            # diferente que agora e fixo (ANTECEDENCIA_DE_PRE_AQUECIMENTO_PADRAO_SEGUNDOS).
+            margens = [0.0, 5.0, 15.0, 30.0, 60.0]
         if cenarios_de_cold_start is None:
             cenarios_de_cold_start = list(CenarioDeColdStart)
         if modelos_preditivos is None:
             modelos_preditivos = list(ModeloPreditivo)
 
-        estrategias_preditivas = {Estrategia.E4A, Estrategia.E4B, Estrategia.E4C}
+        # Cada estrategia so cruza com as dimensoes que de fato consome (ver
+        # motor/estrategias.py): E1 nao usa tempo_limite nem cenario (nunca
+        # desliga, nunca tem cold start); so E4b/E4c usam margem (tau) na
+        # decisao de desligar; so E4a/E4b/E4c usam modelo_preditivo (as
+        # outras nao preveem nada). Cruzar uma dimensao com uma estrategia
+        # que a ignora so gera rodadas identicas repetidas (ja confirmado no
+        # banco: E1 tinha 18900 linhas das quais so 150 eram distintas).
+        estrategias_sem_timeout_nem_cenario = {Estrategia.E1}
+        estrategias_com_margem = {Estrategia.E4B, Estrategia.E4C}
+        estrategias_com_modelo = {Estrategia.E4A, Estrategia.E4B, Estrategia.E4C}
+
         configuracoes = []
-        for semente, estrategia, perfil, tempo_limite, margem, cenario in product(
-            sementes, estrategias, perfis, tempos_limite, margens, cenarios_de_cold_start,
-        ):
-            if estrategia in estrategias_preditivas:
-                for modelo in modelos_preditivos:
-                    configuracao = ConfiguracaoDaRodada(
-                        semente=semente,
-                        estrategia=estrategia,
-                        perfil_de_carga=perfil,
-                        horas_simuladas=horas_simuladas,
-                        margem_de_conservadorismo=margem,
-                        tempo_limite_de_suspensao_segundos=tempo_limite,
-                        cenario_de_cold_start=cenario,
-                        modelo_preditivo=modelo,
-                    )
-                    configuracoes.append(configuracao)
-            else:
-                configuracao = ConfiguracaoDaRodada(
+        for semente, estrategia, perfil in product(sementes, estrategias, perfis):
+            sem_variacao = estrategia in estrategias_sem_timeout_nem_cenario
+            tempos_desta_estrategia = [tempos_limite[0]] if sem_variacao else tempos_limite
+            cenarios_desta_estrategia = [cenarios_de_cold_start[0]] if sem_variacao else cenarios_de_cold_start
+            margens_desta_estrategia = margens if estrategia in estrategias_com_margem else [margens[0]]
+            modelos_desta_estrategia = modelos_preditivos if estrategia in estrategias_com_modelo else [modelos_preditivos[0]]
+            for tempo_limite, cenario, margem, modelo in product(
+                tempos_desta_estrategia, cenarios_desta_estrategia, margens_desta_estrategia, modelos_desta_estrategia,
+            ):
+                configuracoes.append(ConfiguracaoDaRodada(
                     semente=semente,
                     estrategia=estrategia,
                     perfil_de_carga=perfil,
@@ -222,8 +263,8 @@ class ExecutorDeExperimentos:
                     margem_de_conservadorismo=margem,
                     tempo_limite_de_suspensao_segundos=tempo_limite,
                     cenario_de_cold_start=cenario,
-                )
-                configuracoes.append(configuracao)
+                    modelo_preditivo=modelo,
+                ))
         return configuracoes
 
     def registrar_grade(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
