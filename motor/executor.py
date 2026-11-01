@@ -68,6 +68,35 @@ def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
     ])
 
 
+def _validar_resultado_standalone(
+    configuracao: ConfiguracaoDaRodada,
+    resultado: ResultadoDaRodada,
+) -> None:
+    """Verifica invariantes basicos do resultado. Funcao standalone (nao
+    metodo) para poder ser chamada tanto pelo caminho de rodada unica
+    (ExecutorDeExperimentos._validar_resultado, que delega pra ca) quanto
+    pelo worker de multiprocessing (_executar_rodada_isolada) -- antes só o
+    primeiro validava; o caminho real de producao (executar_todas_as_pendentes,
+    via Pool) salvava o que o worker devolvesse sem checar nada, o que deixou
+    passar rodadas de trace_real com numero_de_requisicoes=0 (identificador_do_trace
+    nao configurado) direto como "concluida" sem erro algum."""
+    if configuracao.estrategia == Estrategia.E1 and resultado.numero_de_cold_starts != 0:
+        raise ValueError("E1 (sempre ligado) nao pode ter cold starts")
+    if resultado.numero_de_cold_starts < 0:
+        raise ValueError("numero_de_cold_starts nao pode ser negativo")
+    if resultado.custo_total < 0:
+        raise ValueError("custo_total nao pode ser negativo")
+    if resultado.numero_de_requisicoes < 0:
+        raise ValueError("numero_de_requisicoes nao pode ser negativo")
+    if resultado.numero_de_cold_starts > resultado.numero_de_requisicoes:
+        raise ValueError("numero_de_cold_starts nao pode exceder numero_de_requisicoes")
+    if resultado.numero_de_requisicoes == 0:
+        raise ValueError(
+            "numero_de_requisicoes nao pode ser zero (chegadas vazias -- "
+            "verifique identificador_do_trace para perfil TRACE_REAL)"
+        )
+
+
 def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str, str]:
     """Executa uma rodada em processo separado (para multiprocessing).
 
@@ -91,6 +120,7 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
         gerador = random.Random(configuracao.semente)
         chegadas = _gerar_chegadas_standalone(configuracao, gerador, caminho_do_trace)
         resultado = _executar_estrategia_standalone(configuracao, chegadas, gerador)
+        _validar_resultado_standalone(configuracao, resultado)
         eventos_json = _serializar_eventos(resultado)
         return (rodada_id, resultado, eventos_json, "")
     except Exception:
@@ -122,6 +152,20 @@ def _gerar_chegadas_standalone(
     raise ValueError(f"Perfil desconhecido: {configuracao.perfil_de_carga}")
 
 
+def _horas_simuladas_efetivas(configuracao: ConfiguracaoDaRodada, chegadas: list[float]) -> int:
+    """Para o perfil TRACE_REAL, a duracao de verdade vem dos proprios dados
+    (~62 dias), nao do horas_simuladas configurado (168h/7 dias, pensado pros
+    perfis sinteticos de Poisson). Sem isso, E1 (sempre ligado) calcularia
+    custo so sobre 7 dias enquanto as outras estrategias do mesmo perfil
+    cobrem os 62 dias completos via chegadas -- e E3 (horarios fixos) so
+    teria janelas fixas geradas pros primeiros 7 dias, tratando tudo depois
+    disso como se nao houvesse horario fixo algum. As duas ficariam
+    incomparaveis com o resto no perfil trace_real."""
+    if configuracao.perfil_de_carga == PerfilDeCarga.TRACE_REAL and chegadas:
+        return int(chegadas[-1] // 3600) + 1
+    return configuracao.horas_simuladas
+
+
 def _executar_estrategia_standalone(
     configuracao: ConfiguracaoDaRodada,
     chegadas: list[float],
@@ -129,13 +173,14 @@ def _executar_estrategia_standalone(
 ) -> ResultadoDaRodada:
     tempo_limite = configuracao.tempo_limite_de_suspensao_segundos
     cenario = configuracao.cenario_de_cold_start
+    horas_simuladas = _horas_simuladas_efetivas(configuracao, chegadas)
     if configuracao.estrategia == Estrategia.E1:
-        return executar_sempre_ligado(chegadas, configuracao.horas_simuladas)
+        return executar_sempre_ligado(chegadas, horas_simuladas)
     if configuracao.estrategia == Estrategia.E2:
         return executar_scale_to_zero(chegadas, tempo_limite, gerador, cenario)
     if configuracao.estrategia == Estrategia.E3:
         return executar_pre_aquecimento_fixo(
-            chegadas, configuracao.horas_simuladas, tempo_limite, gerador,
+            chegadas, horas_simuladas, tempo_limite, gerador,
             cenario=cenario,
         )
     funcao_de_previsao, _ = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
@@ -262,6 +307,9 @@ class ExecutorDeExperimentos:
                     horas_simuladas=horas_simuladas,
                     margem_de_conservadorismo=margem,
                     tempo_limite_de_suspensao_segundos=tempo_limite,
+                    identificador_do_trace=(
+                        IDENTIFICADOR_DO_TRACE_REAL_PADRAO if perfil == PerfilDeCarga.TRACE_REAL else None
+                    ),
                     cenario_de_cold_start=cenario,
                     modelo_preditivo=modelo,
                 ))
@@ -348,21 +396,14 @@ class ExecutorDeExperimentos:
         configuracao: ConfiguracaoDaRodada,
         resultado: ResultadoDaRodada,
     ) -> None:
-        """Verifica invariantes basicos do resultado.
+        """Verifica invariantes basicos do resultado (delega para a funcao
+        standalone, que tambem e chamada pelo worker de multiprocessing --
+        ver _validar_resultado_standalone).
 
         Usa excecoes explicitas (nao assert) para que a validacao nunca seja
         pulada, mesmo se o processo for iniciado com PYTHONOPTIMIZE/-O.
         """
-        if configuracao.estrategia == Estrategia.E1 and resultado.numero_de_cold_starts != 0:
-            raise ValueError("E1 (sempre ligado) nao pode ter cold starts")
-        if resultado.numero_de_cold_starts < 0:
-            raise ValueError("numero_de_cold_starts nao pode ser negativo")
-        if resultado.custo_total < 0:
-            raise ValueError("custo_total nao pode ser negativo")
-        if resultado.numero_de_requisicoes < 0:
-            raise ValueError("numero_de_requisicoes nao pode ser negativo")
-        if resultado.numero_de_cold_starts > resultado.numero_de_requisicoes:
-            raise ValueError("numero_de_cold_starts nao pode exceder numero_de_requisicoes")
+        _validar_resultado_standalone(configuracao, resultado)
 
     def executar_todas_as_pendentes(
         self,
