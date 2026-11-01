@@ -31,14 +31,46 @@ def _criar_executor():
 
 
 def teste_gerar_grade_padrao():
+    """Cada estrategia so cruza com as dimensoes que de fato usa (ver
+    motor/estrategias.py e o comentario em gerar_grade_de_simulacao): E1 nao
+    varia tempo_limite/cenario; so E4b/E4c variam margem (tau); so
+    E4a/E4b/E4c variam modelo_preditivo. Sem caminho_do_trace configurado
+    (como aqui), o perfil TRACE_REAL nao entra na grade."""
     executor = _criar_executor()
     configuracoes = executor.gerar_grade_de_simulacao()
-    estrategias_preditivas = 3
-    estrategias_nao_preditivas = 4
-    modelos = 3
-    combinacoes_base = 30 * 5 * 6 * 7 * 3
-    esperado = combinacoes_base * (estrategias_nao_preditivas + estrategias_preditivas * modelos)
+    sementes, perfis = 30, 5
+    tempos_limite, cenarios, margens, modelos = 6, 3, 5, 3
+
+    esperado_e1 = sementes * perfis
+    esperado_e2_e3_e5 = sementes * perfis * tempos_limite * cenarios
+    esperado_e4a = sementes * perfis * tempos_limite * cenarios * modelos
+    esperado_e4b_e4c = sementes * perfis * tempos_limite * cenarios * margens * modelos
+    esperado = esperado_e1 + 3 * esperado_e2_e3_e5 + esperado_e4a + 2 * esperado_e4b_e4c
     assert len(configuracoes) == esperado
+
+    por_estrategia = {}
+    for c in configuracoes:
+        por_estrategia[c.estrategia] = por_estrategia.get(c.estrategia, 0) + 1
+    assert por_estrategia[Estrategia.E1] == esperado_e1
+    assert por_estrategia[Estrategia.E2] == esperado_e2_e3_e5
+    assert por_estrategia[Estrategia.E3] == esperado_e2_e3_e5
+    assert por_estrategia[Estrategia.E5] == esperado_e2_e3_e5
+    assert por_estrategia[Estrategia.E4A] == esperado_e4a
+    assert por_estrategia[Estrategia.E4B] == esperado_e4b_e4c
+    assert por_estrategia[Estrategia.E4C] == esperado_e4b_e4c
+
+    # E1 nunca deveria variar tempo_limite/cenario: so 1 valor de cada em
+    # todas as suas configuracoes (confirma que o grid nao desperdica
+    # rodadas identicas pra essa estrategia).
+    configs_e1 = [c for c in configuracoes if c.estrategia == Estrategia.E1]
+    assert len({c.tempo_limite_de_suspensao_segundos for c in configs_e1}) == 1
+    assert len({c.cenario_de_cold_start for c in configs_e1}) == 1
+
+    # So E4b/E4c deveriam variar margem_de_conservadorismo de verdade.
+    configs_e2 = [c for c in configuracoes if c.estrategia == Estrategia.E2]
+    assert len({c.margem_de_conservadorismo for c in configs_e2}) == 1
+    configs_e4c = [c for c in configuracoes if c.estrategia == Estrategia.E4C]
+    assert len({c.margem_de_conservadorismo for c in configs_e4c}) == margens
     executor.fechar()
 
 
