@@ -87,6 +87,12 @@ class ResultadoDaRodada:
     # previsoes de gap com erro relativo abaixo de 30% -- uma nocao de
     # acuracia diferente, ja que nao ha decisao de desligamento para medir.
     acuracia_da_decisao_preditiva: float | None = None
+    # {nome_da_feature: importancia}, preenchido depois de executar_* em
+    # executor.py (quando o modelo_preditivo e random_forest) via
+    # PreditorDeProximaChegada.obter_importancia_das_features() -- pre-projeto
+    # secao 8 item 3 ("o trabalho reportara a importancia relativa de cada
+    # feature"), nunca implementado antes da auditoria de 08/11/2026.
+    importancia_das_features: dict[str, float] | None = None
     custo_do_banco_ligado: float = 0.0
     custo_da_espera_por_cold_start: float = 0.0
     eventos: list[EventoDeRequisicao] = field(default_factory=list)
