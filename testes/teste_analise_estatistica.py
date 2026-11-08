@@ -3,9 +3,11 @@
 from motor.analise_estatistica import (
     aplicar_friedman,
     aplicar_nemenyi,
+    aplicar_mann_whitney_bonferroni,
     delta_de_cliff,
     triagem_de_morris,
     calcular_intervalo_de_confianca_bootstrap,
+    recalcular_custo_sob_penalidade,
 )
 
 
@@ -91,3 +93,30 @@ def teste_bootstrap_intervalo_estreito_com_dados_constantes():
     resultado = calcular_intervalo_de_confianca_bootstrap(valores)
     assert abs(resultado["limite_inferior"] - 5.0) < 0.001
     assert abs(resultado["limite_superior"] - 5.0) < 0.001
+
+
+def teste_mann_whitney_detecta_diferenca_clara():
+    grupo_a = [1.0, 1.1, 0.9, 1.05, 0.95, 1.0, 1.1, 0.9]
+    grupo_b = [10.0, 11.0, 9.0, 10.5, 9.5, 10.0, 11.0, 9.0]
+    resultados = aplicar_mann_whitney_bonferroni({"a": grupo_a, "b": grupo_b})
+    assert len(resultados) == 1
+    assert resultados[0]["significativo"] is True
+    assert resultados[0]["valor_p_ajustado_bonferroni"] >= resultados[0]["valor_p"]
+
+
+def teste_mann_whitney_bonferroni_ajusta_pelo_numero_de_pares():
+    grupos = {"a": [1, 2, 3, 4], "b": [1, 2, 3, 4], "c": [1, 2, 3, 4]}
+    resultados = aplicar_mann_whitney_bonferroni(grupos)
+    assert len(resultados) == 3
+    for item in resultados:
+        assert item["numero_de_comparacoes"] == 3
+        assert item["valor_p_ajustado_bonferroni"] == min(1.0, item["valor_p"] * 3)
+
+
+def teste_recalcular_custo_sob_penalidade_e_linear():
+    custo_sob_20 = recalcular_custo_sob_penalidade(100.0, 5.0, 20.0)
+    custo_sob_10 = recalcular_custo_sob_penalidade(100.0, 5.0, 10.0)
+    custo_sob_40 = recalcular_custo_sob_penalidade(100.0, 5.0, 40.0)
+    assert custo_sob_20 == 100.0 + 5.0 * 20.0
+    assert custo_sob_10 == 100.0 + 5.0 * 10.0
+    assert custo_sob_40 == 100.0 + 5.0 * 40.0
