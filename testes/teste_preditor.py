@@ -33,6 +33,59 @@ def teste_preditor_gera_previsao_apos_treino():
     assert resultado > chegadas[99]
 
 
+def teste_vetor_de_features_inclui_hora_do_dia_e_contagem_na_ultima_hora():
+    """Pre-projeto (secao 7): feature set completo = lags + hora do dia +
+    contagem de eventos na ultima hora. Achado da auditoria de 08/11/2026:
+    essas duas ultimas nunca tinham sido implementadas -- este teste prende
+    o vetor no tamanho e na ordem certos (regressao direta contra isso)."""
+    preditor = PreditorDeProximaChegada(tamanho_da_janela_de_features=5)
+    chegadas_contexto = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
+    intervalos = preditor._calcular_intervalos(chegadas_contexto)
+    vetor = preditor._extrair_features(chegadas_contexto, intervalos, len(intervalos) - 1)
+    # 5 lags + media + desvio + minimo + maximo + hora_do_dia + contagem = 11
+    assert len(vetor) == 11
+    assert vetor[-2:] != [0.0, 0.0]
+
+
+def teste_hora_do_dia_calculada_a_partir_do_instante_absoluto():
+    preditor = PreditorDeProximaChegada(tamanho_da_janela_de_features=2)
+    # instante 5*3600 + 1800 = 5h30 do "dia" (em segundos desde epoch 0 local)
+    chegadas_contexto = [0.0, 3600.0, 5.0 * 3600.0 + 1800.0]
+    intervalos = preditor._calcular_intervalos(chegadas_contexto)
+    vetor = preditor._extrair_features(chegadas_contexto, intervalos, len(intervalos) - 1)
+    hora_do_dia = vetor[-2]
+    assert abs(hora_do_dia - 5.5) < 1e-6
+
+
+def teste_contagem_na_ultima_hora_conta_so_eventos_dentro_da_janela():
+    preditor = PreditorDeProximaChegada(tamanho_da_janela_de_features=2)
+    # chegadas em t=0, t=100 (dentro da ultima hora de t=100: 0 e 100),
+    # t=5000 (bem depois de 1h de t=100: so t=5000 esta na janela de t=5000)
+    chegadas_contexto = [0.0, 100.0, 5000.0]
+    intervalos = preditor._calcular_intervalos(chegadas_contexto)
+    vetor = preditor._extrair_features(chegadas_contexto, intervalos, len(intervalos) - 1)
+    contagem = vetor[-1]
+    assert contagem == 1.0  # so o proprio t=5000 cai na janela (0 e 100 ficaram mais de 1h atras)
+
+
+def teste_obter_importancia_das_features_retorna_none_antes_de_treinar():
+    preditor = PreditorDeProximaChegada()
+    assert preditor.obter_importancia_das_features() is None
+
+
+def teste_obter_importancia_das_features_apos_treinar():
+    chegadas = gerar_chegadas_constante(168, random.Random(42))
+    preditor = PreditorDeProximaChegada(tamanho_minimo_do_historico=10)
+    preditor.treinar(chegadas[:100])
+    importancias = preditor.obter_importancia_das_features()
+    assert importancias is not None
+    assert "hora_do_dia" in importancias
+    assert "contagem_na_ultima_hora" in importancias
+    assert len(importancias) == 11
+    assert abs(sum(importancias.values()) - 1.0) < 1e-6
+    assert all(v >= 0.0 for v in importancias.values())
+
+
 def teste_deteccao_de_aleatoriedade_nao_dispara_em_perfil_comercial():
     chegadas = gerar_chegadas_pico_comercial(168, random.Random(42))
     preditor = PreditorDeProximaChegada()
