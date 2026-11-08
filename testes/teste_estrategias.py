@@ -10,6 +10,8 @@ from motor.estrategias import (
     executar_desligamento_ativo,
     executar_pre_aquecimento_fixo,
     executar_pre_aquecimento_adaptativo,
+    executar_hist,
+    REQUISICOES_DE_BURN_IN,
 )
 from motor.preditor import criar_funcao_de_previsao
 from motor.perfis_de_carga import gerar_chegadas_pico_comercial
@@ -260,3 +262,72 @@ def teste_cold_starts_nunca_excedem_requisicoes():
     chegadas = _gerar_chegadas()
     resultado = executar_scale_to_zero(chegadas, 10.0, random.Random(42))
     assert resultado.numero_de_cold_starts <= resultado.numero_de_requisicoes
+
+
+def _chegadas_periodicas(quantidade: int, intervalo: float = 100.0) -> list[float]:
+    """Gaps bem acima de qualquer S testado abaixo (30s), pra que o preditor
+    (media movel, treina com so 3 chegadas) tente desligar antecipadamente
+    na primeira oportunidade possivel se o burn-in nao estiver em vigor."""
+    return [i * intervalo for i in range(quantidade)]
+
+
+def teste_e4b_burn_in_e_identico_a_e2_enquanto_dentro_da_janela():
+    """Com exatamente REQUISICOES_DE_BURN_IN chegadas, indice nunca chega a
+    REQUISICOES_DE_BURN_IN (0-indexed) -- nenhuma decisao de desligamento
+    deveria disparar, e o resultado tem que ser idêntico ao de E2 puro."""
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado_e4b = executar_desligamento_ativo(
+        chegadas, 30.0, random.Random(1), funcao_de_previsao,
+    )
+    resultado_e2 = executar_scale_to_zero(chegadas, 30.0, random.Random(1))
+    assert resultado_e4b.tempo_total_ativo_segundos == resultado_e2.tempo_total_ativo_segundos
+    assert resultado_e4b.numero_de_cold_starts == resultado_e2.numero_de_cold_starts
+
+
+def teste_e4c_burn_in_e_identico_a_e2_enquanto_dentro_da_janela():
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado_e4c = executar_bidirecional(
+        chegadas, 30.0, random.Random(1), funcao_de_previsao,
+    )
+    resultado_e2 = executar_scale_to_zero(chegadas, 30.0, random.Random(1))
+    assert resultado_e4c.tempo_total_ativo_segundos == resultado_e2.tempo_total_ativo_segundos
+    assert resultado_e4c.numero_de_cold_starts == resultado_e2.numero_de_cold_starts
+
+
+def teste_e4b_apos_burn_in_passa_a_tomar_decisoes_de_desligamento():
+    """Controle negativo do teste anterior: com chegadas suficientes pra
+    passar do burn-in, E4b TEM que diferir de E2 (desligar antecipadamente
+    pelo menos uma vez) -- senao os dois testes de burn-in acima poderiam
+    estar passando so porque a estrategia nunca desliga em lugar nenhum."""
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN + 10, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado_e4b = executar_desligamento_ativo(
+        chegadas, 30.0, random.Random(1), funcao_de_previsao,
+    )
+    resultado_e2 = executar_scale_to_zero(chegadas, 30.0, random.Random(1))
+    assert resultado_e4b.tempo_total_ativo_segundos < resultado_e2.tempo_total_ativo_segundos
+
+
+def teste_hist_sem_cold_start_em_chegadas_regulares_apos_aquecer():
+    """Gaps constantes e pequenos (10s): depois que o histograma tem
+    amostras suficientes, o percentil 99 dos gaps observados cobre
+    folgadamente o proximo gap real (tambem ~10s), entao nao deveria haver
+    cold start nenhum apos a fase inicial de poucas amostras."""
+    chegadas = [i * 10.0 for i in range(100)]
+    resultado = executar_hist(chegadas, random.Random(1))
+    # So as primeiras GAPS_MINIMOS_PARA_HISTOGRAMA_HIST (5) chegadas podem
+    # eventualmente cair no fallback generoso (que tambem nao deveria gerar
+    # cold start aqui, mas o teste e tolerante a isso); depois disso, zero.
+    assert resultado.numero_de_cold_starts <= 1
+    assert resultado.numero_de_requisicoes == 100
+
+
+def teste_hist_detecta_gap_grande_como_cold_start():
+    """Historico de gaps pequenos (10s) seguido por um gap muito maior
+    (1000s, bem acima do percentil 99 aprendido) tem que gerar cold start
+    na chegada que rompe o padrao."""
+    chegadas = [i * 10.0 for i in range(20)] + [20 * 10.0 + 1000.0]
+    resultado = executar_hist(chegadas, random.Random(1))
+    assert resultado.numero_de_cold_starts >= 1
