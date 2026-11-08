@@ -71,3 +71,31 @@ def teste_previsao_e_reprodutivel():
         resultado_a = funcao_a(chegadas[:indice + 1], chegadas[indice])
         resultado_b = funcao_b(chegadas[:indice + 1], chegadas[indice])
     assert resultado_a == resultado_b
+
+
+def teste_janela_de_treino_padrao_e_50():
+    """Pre-projeto: janela deslizante W=50 intervalos pro RandomForest.
+    Auditoria de 08/11 encontrou 300 como default real -- regressao direta
+    contra esse achado."""
+    preditor = PreditorDeProximaChegada()
+    assert preditor.tamanho_maximo_do_historico_de_treino == 50
+
+
+def teste_funcao_de_previsao_retreina_a_cada_chamada():
+    """Pre-projeto: retreinado de forma incremental apos cada requisicao.
+    Auditoria de 08/11 encontrou retreino so a cada 20 chamadas -- este
+    teste instrumenta treinar() e falha se ela nao for chamada em TODA
+    chamada de funcao_de_previsao (nao so uma a cada 20)."""
+    funcao, preditor = criar_funcao_de_previsao()
+    chamadas_de_treino = []
+    treinar_original = preditor.treinar
+
+    def treinar_instrumentado(chegadas):
+        chamadas_de_treino.append(len(chegadas))
+        return treinar_original(chegadas)
+
+    preditor.treinar = treinar_instrumentado
+    chegadas = gerar_chegadas_constante(24, random.Random(42))
+    for indice in range(len(chegadas)):
+        funcao(chegadas[:indice + 1], chegadas[indice])
+    assert len(chamadas_de_treino) == len(chegadas)
