@@ -14,7 +14,7 @@ class PreditorDeProximaChegada:
         tamanho_da_janela_de_features: int = 5,
         limiar_de_autocorrelacao: float = 0.02,
         limiar_de_coeficiente_de_variacao: float = 4.0,
-        tamanho_maximo_do_historico_de_treino: int = 300,
+        tamanho_maximo_do_historico_de_treino: int = 50,
     ):
         self.modelo = RandomForestRegressor(
             n_estimators=numero_de_arvores,
@@ -196,8 +196,11 @@ def criar_funcao_de_previsao(modelo: str = "random_forest") -> tuple:
         historico_de_chegadas: list[float],
         instante_atual: float,
     ) -> float | None:
-        if len(historico_de_chegadas) % 20 == 0:
-            preditor.treinar(historico_de_chegadas)
+        # Retreina a cada requisicao, conforme o pre-projeto ("retreinado de
+        # forma incremental apos cada requisicao") -- a janela deslizante de
+        # W=50 (tamanho_maximo_do_historico_de_treino) e o que mantem esse
+        # retreino barato, nao espacar as chamadas.
+        preditor.treinar(historico_de_chegadas)
         return preditor.prever(historico_de_chegadas, instante_atual)
 
     return funcao_de_previsao, preditor
