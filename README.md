@@ -144,7 +144,7 @@ Cada rodada produz 20 metricas, das quais 9 sao derivadas automaticamente dos ev
 | tempo_medio_entre_cold_starts_segundos | derivada | Intervalo medio entre cold starts consecutivos |
 | tempo_ate_primeiro_cold_start_segundos | derivada | Tempo decorrido ate o primeiro cold start |
 | maior_sequencia_sem_cold_start | derivada | Maior sequencia consecutiva de requisicoes sem cold start |
-| acuracia_do_preditor | basica | Fracao de previsoes com erro relativo abaixo de 30% |
+| acuracia_da_decisao_preditiva | basica | Significado depende da estrategia: em E4b/E4c e a **precisao das decisoes de desligamento** (decisoes corretas / decisoes totais de desligar antecipadamente, definicao do pre-projeto); em E4a (que nunca decide desligar) e a fracao de previsoes de gap com erro relativo abaixo de 30%. Nao comparar o valor entre E4a e E4b/E4c -- sao metricas diferentes sob o mesmo nome. |
 
 ## Ciclo de vida de uma rodada
 
