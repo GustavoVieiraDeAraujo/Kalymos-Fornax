@@ -1,6 +1,7 @@
 """Testes para a persistencia em PostgreSQL."""
 
 import os
+from datetime import datetime
 
 import pytest
 
@@ -210,14 +211,23 @@ def teste_salvar_resultados_em_lote():
     id_b = banco.registrar_rodada(_configuracao_padrao())
     banco.marcar_como_executando(id_a)
     banco.marcar_como_executando(id_b)
+    inicio = datetime.now().isoformat()
     triplas = [
-        (id_a, ResultadoDaRodada(numero_de_requisicoes=1, custo_total=1.0), "[]"),
-        (id_b, ResultadoDaRodada(numero_de_requisicoes=2, custo_total=2.0), "[]"),
+        (id_a, ResultadoDaRodada(numero_de_requisicoes=1, custo_total=1.0), "[]", inicio),
+        (id_b, ResultadoDaRodada(numero_de_requisicoes=2, custo_total=2.0), "[]", inicio),
     ]
     banco.salvar_resultados_em_lote(triplas)
     todos = banco.buscar_todos_os_resultados()
     assert len(todos) == 2
     assert banco.contar_por_estado() == {"concluida": 2}
+    # inicio_da_execucao tem que ficar preenchido pelo caminho em lote
+    # (achado real da auditoria de 08/11: ficava sempre NULL em producao
+    # porque so o caminho sequencial, via marcar_como_executando, gravava
+    # isso -- ver docstring de salvar_resultados_em_lote).
+    with banco.conexao.cursor() as cursor:
+        cursor.execute("SELECT inicio_da_execucao FROM rodadas WHERE id = %s", (id_a,))
+        assert cursor.fetchone()["inicio_da_execucao"] == inicio
+    banco.conexao.commit()
     banco.fechar()
 
 
@@ -255,7 +265,7 @@ def teste_marcar_varias_como_falha_com_lista_vazia():
         lambda banco: banco.marcar_como_executando(1),
         lambda banco: banco.registrar_heartbeat(1, 50.0),
         lambda banco: banco.salvar_resultado(1, ResultadoDaRodada(), "[]"),
-        lambda banco: banco.salvar_resultados_em_lote([(1, ResultadoDaRodada(), "[]")]),
+        lambda banco: banco.salvar_resultados_em_lote([(1, ResultadoDaRodada(), "[]", datetime.now().isoformat())]),
         lambda banco: banco.marcar_como_falha(1),
         lambda banco: banco.marcar_varias_como_falha([(1, "erro")]),
         lambda banco: banco.recuperar_rodadas_presas(),
