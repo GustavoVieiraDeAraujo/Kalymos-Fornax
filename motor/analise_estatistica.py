@@ -70,6 +70,43 @@ def aplicar_nemenyi(matriz_de_resultados: dict[str, list[float]], alfa: float = 
     }
 
 
+def aplicar_mann_whitney_bonferroni(
+    matriz_de_resultados: dict[str, list[float]],
+    pares: list[tuple[str, str]] | None = None,
+    alfa: float = 0.05,
+) -> list[dict]:
+    """Teste de Mann-Whitney U par-a-par com correcao de Bonferroni, exigido
+    pelo pre-projeto (secao 7, "Analise estatistica") para comparar
+    distribuicoes de latencia entre estrategias especificas (ex: E4c vs E2,
+    E4c vs E4a) -- faltava por completo antes da auditoria de 08/11 (so
+    Friedman+Nemenyi existiam, que respondem uma pergunta diferente: se HA
+    alguma diferenca entre N grupos, nao QUAL par difere com controle de
+    familywise error especifico via Bonferroni).
+
+    `pares`: lista de (nome_a, nome_b) a comparar; default compara todos os
+    pares possiveis entre as chaves de matriz_de_resultados.
+    """
+    nomes = list(matriz_de_resultados.keys())
+    if pares is None:
+        pares = list(combinations(nomes, 2))
+    numero_de_comparacoes = len(pares)
+    resultados = []
+    for nome_a, nome_b in pares:
+        grupo_a = matriz_de_resultados[nome_a]
+        grupo_b = matriz_de_resultados[nome_b]
+        estatistica, valor_p = stats.mannwhitneyu(grupo_a, grupo_b, alternative="two-sided")
+        valor_p_ajustado = min(1.0, valor_p * numero_de_comparacoes)
+        resultados.append({
+            "par": (nome_a, nome_b),
+            "estatistica_u": float(estatistica),
+            "valor_p": float(valor_p),
+            "valor_p_ajustado_bonferroni": float(valor_p_ajustado),
+            "significativo": bool(valor_p_ajustado < alfa),
+            "numero_de_comparacoes": numero_de_comparacoes,
+        })
+    return resultados
+
+
 def delta_de_cliff(grupo_a: list[float], grupo_b: list[float]) -> dict:
     """Calcula o delta de Cliff (tamanho de efeito nao parametrico) entre dois grupos."""
     array_a = np.array(grupo_a)
@@ -165,6 +202,27 @@ def _normalizado_para_real(
         minimo, maximo = limites[nome]
         resultado[nome] = minimo + ponto[indice] * (maximo - minimo)
     return resultado
+
+
+def recalcular_custo_sob_penalidade(
+    tempo_total_ativo_segundos: float,
+    tempo_total_de_espera_segundos: float,
+    penalidade_por_segundo_de_espera: float,
+    custo_por_segundo_ativo: float = 1.0,
+) -> float:
+    """Analise de sensibilidade da penalidade de cold start (pre-projeto,
+    secao 7: testar em 10/20/40 unidades/s) SEM rodar a grade de novo: o
+    modelo de custo e linear em `tempo_total_de_espera_segundos`
+    (custo = tempo_ativo*1 + tempo_de_espera*penalidade), e esses dois
+    componentes ja ficam salvos por rodada -- entao o custo sob qualquer
+    outra penalidade e so uma reescala desses valores ja persistidos, nunca
+    precisou de rodadas extras no grid (a penalidade real usada na
+    simulacao, 20.0, fica fixa em motor/estrategias.py; isso so recalcula
+    o que JA foi medido sob um peso de penalidade diferente)."""
+    return (
+        tempo_total_ativo_segundos * custo_por_segundo_ativo
+        + tempo_total_de_espera_segundos * penalidade_por_segundo_de_espera
+    )
 
 
 def calcular_intervalo_de_confianca_bootstrap(
