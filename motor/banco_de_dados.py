@@ -1,5 +1,6 @@
 """Persistencia dos resultados experimentais em PostgreSQL."""
 
+import json
 import os
 import psycopg2
 import psycopg2.extras
@@ -86,7 +87,8 @@ class BancoDeResultados:
                     tempo_ate_primeiro_cold_start_segundos REAL NOT NULL DEFAULT 0.0,
                     maior_sequencia_sem_cold_start INTEGER NOT NULL DEFAULT 0,
                     custo_normalizado_por_requisicao REAL NOT NULL DEFAULT 0.0,
-                    eventos_json TEXT
+                    eventos_json TEXT,
+                    importancia_das_features TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS heartbeats (
@@ -238,8 +240,8 @@ class BancoDeResultados:
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
-                        custo_normalizado_por_requisicao, eventos_json)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                        custo_normalizado_por_requisicao, eventos_json, importancia_das_features)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (
                         rodada_id,
                         resultado.custo_total,
@@ -263,6 +265,7 @@ class BancoDeResultados:
                         resultado.maior_sequencia_sem_cold_start,
                         resultado.custo_normalizado_por_requisicao,
                         eventos_json,
+                        json.dumps(resultado.importancia_das_features) if resultado.importancia_das_features else None,
                     ),
                 )
                 cursor.execute(
@@ -313,6 +316,7 @@ class BancoDeResultados:
                 resultado.maior_sequencia_sem_cold_start,
                 resultado.custo_normalizado_por_requisicao,
                 eventos_json,
+                json.dumps(resultado.importancia_das_features) if resultado.importancia_das_features else None,
             )
             for rodada_id, resultado, eventos_json, _inicio in triplas
         ]
@@ -332,7 +336,7 @@ class BancoDeResultados:
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
-                        custo_normalizado_por_requisicao, eventos_json)
+                        custo_normalizado_por_requisicao, eventos_json, importancia_das_features)
                        VALUES %s""",
                     valores,
                     page_size=1000,
