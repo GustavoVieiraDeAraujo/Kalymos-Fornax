@@ -11,9 +11,9 @@ neon:
   porta: 55432
   banco: "postgres"
   usuario: "cloud_admin"
-  caminho: "/home/araujo/Desenvolvimento/Projetos/Nova-Proposta-TCC/poc-prewarming/neon-oss"
+  caminho: "/home/araujo/Desenvolvimento/Projetos/Ecossistema-Kalimos/tcc/poc-prewarming/neon-oss"
 
 caminho_do_banco_de_resultados: "resultados.db"
-caminho_do_trace_alibaba: "/home/araujo/Desenvolvimento/Projetos/Nova-Proposta-TCC/poc-prewarming/data/pai_job_table.csv"
+caminho_do_trace_alibaba: "/home/araujo/Desenvolvimento/Projetos/Ecossistema-Kalimos/tcc/poc-prewarming/data/pai_job_table.csv"
 nivel_de_log: "INFO"
 numero_de_processos: 0
