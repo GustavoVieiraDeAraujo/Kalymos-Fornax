@@ -15,6 +15,13 @@ from motor.modelos import (
 CUSTO_POR_SEGUNDO_ATIVO = 1.0
 CUSTO_DA_ESPERA_POR_SEGUNDO = 20.0 * CUSTO_POR_SEGUNDO_ATIVO
 
+# Primeiras N requisicoes de cada rodada: o RandomForest ainda esta imaturo
+# (poucos dados de treino), entao E4b/E4c agem como E2 nesse periodo --
+# alimentam o preditor mas nao tomam nenhuma decisao de desligamento/
+# pre-aquecimento com base nele, conforme o pre-projeto (secao 7,
+# "Periodo de burn-in e estrategia de retreino").
+REQUISICOES_DE_BURN_IN = 30
+
 
 def _sortear_cold_start(
     gerador: random.Random,
@@ -121,7 +128,7 @@ def _calcular_metricas_derivadas(eventos: list[EventoDeRequisicao]) -> dict:
 def _construir_resultado(
     eventos: list[EventoDeRequisicao],
     tempo_total_ativo_segundos: float,
-    acuracia_do_preditor: float | None = None,
+    acuracia_da_decisao_preditiva: float | None = None,
 ) -> ResultadoDaRodada:
     numero_de_cold_starts = sum(1 for evento in eventos if evento.houve_cold_start)
     tempo_total_de_espera = sum(evento.latencia_cold_start_segundos for evento in eventos)
@@ -144,7 +151,7 @@ def _construir_resultado(
         numero_de_requisicoes=numero_de_requisicoes,
         tempo_total_ativo_segundos=tempo_total_ativo_segundos,
         tempo_total_de_espera_segundos=tempo_total_de_espera,
-        acuracia_do_preditor=acuracia_do_preditor,
+        acuracia_da_decisao_preditiva=acuracia_da_decisao_preditiva,
         latencia_maxima_segundos=max(latencias) if latencias else 0.0,
         latencia_media_segundos=(tempo_total_de_espera / numero_de_requisicoes) if numero_de_requisicoes > 0 else 0.0,
         latencia_p50_segundos=metricas["latencia_p50_segundos"],
@@ -267,6 +274,77 @@ def executar_pre_aquecimento_fixo(
     return _construir_resultado(eventos, tempo_total_ativo)
 
 
+TAMANHO_DA_JANELA_HIST = 50
+PERCENTIL_HIST = 99.0
+GAPS_MINIMOS_PARA_HISTOGRAMA_HIST = 5
+
+
+def executar_hist(
+    chegadas: list[float],
+    gerador: random.Random,
+    cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
+    percentil: float = PERCENTIL_HIST,
+    tamanho_da_janela: int = TAMANHO_DA_JANELA_HIST,
+) -> ResultadoDaRodada:
+    """HIST (Shahrad et al., USENIX ATC 2020): mantem o banco ligado por uma
+    duracao derivada do HISTOGRAMA dos gaps recentes entre requisicoes, em vez
+    de um timeout fixo escolhido pelo pesquisador (E2) ou um horario fixo
+    (E3). Depois de cada chegada, a janela de manter-ligado e o percentil
+    `percentil` (99 por padrao, como no paper original) dos ultimos
+    `tamanho_da_janela` gaps observados -- se o workload tem gaps regulares,
+    isso aprende um timeout crescente e evita desligar cedo demais; se os
+    gaps variam muito, o percentil alto naturalmente mantem uma janela
+    generosa.
+
+    Nao tem parametro `tempo_limite_de_suspensao`: a propria ideia do HIST e
+    que esse limite emerge dos dados, nao e escolhido de fora -- por isso
+    esta estrategia nao varia por S no grid (so por perfil/cenario/semente).
+
+    Enquanto o histograma ainda nao tem `GAPS_MINIMOS_PARA_HISTOGRAMA_HIST`
+    amostras (inicio da rodada), usa uma janela de manter-ligado generosa
+    (maior gap ja visto, ou um valor alto se ainda nao viu gap nenhum) em vez
+    de arriscar cold starts com dados insuficientes -- mesmo espirito do
+    burn-in usado em E4b/E4c.
+    """
+    eventos = []
+    ativo_ate = -1e18
+    janelas: list[tuple[float, float]] = []
+    gaps: list[float] = []
+    for indice, instante in enumerate(chegadas):
+        if instante <= ativo_ate:
+            evento = EventoDeRequisicao(
+                instante_segundos=instante,
+                banco_estava_ativo=True,
+            )
+        else:
+            latencia = _sortear_cold_start(gerador, cenario)
+            evento = EventoDeRequisicao(
+                instante_segundos=instante,
+                houve_cold_start=True,
+                banco_estava_ativo=False,
+                latencia_cold_start_segundos=latencia,
+            )
+        eventos.append(evento)
+        if indice > 0:
+            gaps.append(instante - chegadas[indice - 1])
+        amostra = gaps[-tamanho_da_janela:]
+        if len(amostra) < GAPS_MINIMOS_PARA_HISTOGRAMA_HIST:
+            duracao_de_manter_ligado = max(amostra, default=tempo_limite_de_suspensao_padrao_hist())
+        else:
+            duracao_de_manter_ligado = float(np.percentile(amostra, percentil))
+        novo_fim = instante + duracao_de_manter_ligado
+        janelas.append((instante, novo_fim))
+        ativo_ate = max(ativo_ate, novo_fim)
+    tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
+    return _construir_resultado(eventos, tempo_total_ativo)
+
+
+def tempo_limite_de_suspensao_padrao_hist() -> float:
+    """Fallback antes do histograma ter qualquer gap observado -- generoso
+    (1h) de proposito, pra nao arriscar um cold start com zero informacao."""
+    return 3600.0
+
+
 def executar_pre_aquecimento_adaptativo(
     chegadas: list[float],
     tempo_limite_de_suspensao: float,
@@ -366,7 +444,7 @@ def executar_desligamento_ativo(
     O limiar de decisao e `S + tau` (tempo_limite_de_suspensao +
     margem_de_conservadorismo), conforme o pre-projeto: desliga so quando o
     gap previsto supera o timeout passivo por uma margem de seguranca.
-    acuracia_do_preditor aqui e a PRECISAO DAS DECISOES DE DESLIGAMENTO --
+    acuracia_da_decisao_preditiva aqui e a PRECISAO DAS DECISOES DE DESLIGAMENTO --
     dos casos em que o sistema decidiu desligar antecipadamente, qual fracao
     tinha gap_real >= S (ou seja, o desligamento nao causou um cold start que
     o timeout passivo teria evitado). Isso e deliberadamente diferente de
@@ -402,7 +480,7 @@ def executar_desligamento_ativo(
         ativo_ate = max(ativo_ate, novo_fim)
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
-        if proxima_chegada_prevista is not None:
+        if proxima_chegada_prevista is not None and indice >= REQUISICOES_DE_BURN_IN:
             intervalo_previsto = proxima_chegada_prevista - instante
             if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
                 if indice + 1 < len(chegadas):
@@ -441,7 +519,7 @@ def executar_bidirecional(
     nao estiver coberto; ver docstring de executar_pre_aquecimento_adaptativo
     para o cenario de acumulo sem limite que isso evita).
 
-    O limiar de desligamento e `S + tau`, e acuracia_do_preditor e a precisao
+    O limiar de desligamento e `S + tau`, e acuracia_da_decisao_preditiva e a precisao
     das decisoes de desligamento, exatamente como em executar_desligamento_ativo
     (ver docstring de la para a justificativa).
     """
@@ -475,7 +553,12 @@ def executar_bidirecional(
         ativo_ate = max(ativo_ate, novo_fim)
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
-        if proxima_chegada_prevista is not None:
+        # Burn-in: alimenta o preditor (chamada acima) mas nao age sobre a
+        # previsao -- nem desligamento nem pre-aquecimento -- ate acumular
+        # REQUISICOES_DE_BURN_IN chegadas reais. Nesse periodo E4c se
+        # comporta como E2 puro, conforme o pre-projeto (nao como E4a: as
+        # duas metades do bidirecional ficam suspensas juntas).
+        if proxima_chegada_prevista is not None and indice >= REQUISICOES_DE_BURN_IN:
             intervalo_previsto = proxima_chegada_prevista - instante
             if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
                 if indice + 1 < len(chegadas):
