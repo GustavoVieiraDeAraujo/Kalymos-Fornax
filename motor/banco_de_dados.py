@@ -76,7 +76,7 @@ class BancoDeResultados:
                     latencia_media_segundos REAL NOT NULL,
                     latencia_maxima_segundos REAL NOT NULL,
                     percentual_de_cold_starts REAL NOT NULL,
-                    acuracia_do_preditor REAL,
+                    acuracia_da_decisao_preditiva REAL,
                     latencia_p50_segundos REAL NOT NULL DEFAULT 0.0,
                     latencia_p90_segundos REAL NOT NULL DEFAULT 0.0,
                     latencia_p95_segundos REAL NOT NULL DEFAULT 0.0,
@@ -139,9 +139,14 @@ class BancoDeResultados:
             cursor.execute(
                 """SELECT semente, estrategia, perfil_de_carga,
                    tempo_limite_de_suspensao_segundos, margem_de_conservadorismo,
-                   cenario_de_cold_start, modelo_preditivo
+                   cenario_de_cold_start, modelo_preditivo, identificador_do_trace
                    FROM rodadas""",
             )
+            # identificador_do_trace entra na chave desde a generalizacao
+            # multi-usuario (auditoria de 08/11): sem ele, rodadas de
+            # usuarios DIFERENTES do trace real com o mesmo S/tau/cenario/
+            # modelo colidiam na mesma chave e so a primeira era registrada
+            # -- nunca dava problema antes porque so existia 1 usuario.
             chaves = {
                 (
                     linha["semente"],
@@ -151,6 +156,7 @@ class BancoDeResultados:
                     linha["margem_de_conservadorismo"],
                     linha["cenario_de_cold_start"],
                     linha["modelo_preditivo"],
+                    linha["identificador_do_trace"],
                 )
                 for linha in cursor.fetchall()
             }
@@ -228,7 +234,7 @@ class BancoDeResultados:
                        (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
                         numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
                         tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
-                        percentual_de_cold_starts, acuracia_do_preditor,
+                        percentual_de_cold_starts, acuracia_da_decisao_preditiva,
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
@@ -246,7 +252,7 @@ class BancoDeResultados:
                         resultado.latencia_media_segundos,
                         resultado.latencia_maxima_segundos,
                         resultado.percentual_de_cold_starts,
-                        resultado.acuracia_do_preditor,
+                        resultado.acuracia_da_decisao_preditiva,
                         resultado.latencia_p50_segundos,
                         resultado.latencia_p90_segundos,
                         resultado.latencia_p95_segundos,
@@ -268,11 +274,17 @@ class BancoDeResultados:
             self.conexao.rollback()
             raise
 
-    def salvar_resultados_em_lote(self, triplas: list[tuple[int, ResultadoDaRodada, str]]) -> None:
+    def salvar_resultados_em_lote(self, triplas: list[tuple[int, ResultadoDaRodada, str, str]]) -> None:
         """Grava varios resultados em uma unica transacao (execute_values + 1 commit).
 
         `eventos_json` ja vem serializado pelo chamador (worker do multiprocessing),
         para que a serializacao aconteça em paralelo em vez de presa ao processo principal.
+
+        O 4o elemento de cada tupla e o `inicio_da_execucao` capturado pelo
+        proprio worker (ver _executar_rodada_isolada): antes esse caminho em
+        lote nunca gravava inicio_da_execucao (so o caminho sequencial via
+        marcar_como_executando fazia isso), deixando a coluna sempre NULL em
+        producao -- achado real da auditoria de 08/11.
         """
         if not triplas:
             return
@@ -290,7 +302,7 @@ class BancoDeResultados:
                 resultado.latencia_media_segundos,
                 resultado.latencia_maxima_segundos,
                 resultado.percentual_de_cold_starts,
-                resultado.acuracia_do_preditor,
+                resultado.acuracia_da_decisao_preditiva,
                 resultado.latencia_p50_segundos,
                 resultado.latencia_p90_segundos,
                 resultado.latencia_p95_segundos,
@@ -302,9 +314,12 @@ class BancoDeResultados:
                 resultado.custo_normalizado_por_requisicao,
                 eventos_json,
             )
-            for rodada_id, resultado, eventos_json in triplas
+            for rodada_id, resultado, eventos_json, _inicio in triplas
         ]
-        ids = [rodada_id for rodada_id, _, _ in triplas]
+        atualizacoes_de_rodada = [
+            (rodada_id, inicio, EstadoDaRodada.CONCLUIDA.value, agora)
+            for rodada_id, _, _, inicio in triplas
+        ]
         try:
             with self.conexao.cursor() as cursor:
                 psycopg2.extras.execute_values(
@@ -313,7 +328,7 @@ class BancoDeResultados:
                        (rodada_id, custo_total, custo_do_banco_ligado, custo_da_espera_por_cold_start,
                         numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
                         tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
-                        percentual_de_cold_starts, acuracia_do_preditor,
+                        percentual_de_cold_starts, acuracia_da_decisao_preditiva,
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
@@ -322,9 +337,14 @@ class BancoDeResultados:
                     valores,
                     page_size=1000,
                 )
-                cursor.execute(
-                    "UPDATE rodadas SET estado = %s, fim_da_execucao = %s WHERE id = ANY(%s)",
-                    (EstadoDaRodada.CONCLUIDA.value, agora, ids),
+                psycopg2.extras.execute_values(
+                    cursor,
+                    """UPDATE rodadas SET estado = dados.estado,
+                        inicio_da_execucao = dados.inicio, fim_da_execucao = dados.fim
+                        FROM (VALUES %s) AS dados (id, inicio, estado, fim)
+                        WHERE rodadas.id = dados.id""",
+                    atualizacoes_de_rodada,
+                    page_size=1000,
                 )
             self.conexao.commit()
         except Exception:
