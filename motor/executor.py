@@ -4,6 +4,7 @@ import json
 import random
 import logging
 import traceback
+from datetime import datetime
 from pathlib import Path
 from itertools import product
 from multiprocessing import Pool, cpu_count
@@ -34,6 +35,7 @@ from motor.estrategias import (
     executar_desligamento_ativo,
     executar_pre_aquecimento_fixo,
     executar_pre_aquecimento_adaptativo,
+    executar_hist,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,21 @@ TAMANHO_DO_LOTE_DE_ESCRITA = 200
 # (~65-70/dia), escolhido por filtro objetivo de volume (3000-5000 jobs
 # totais), nao por inspecao visual do resultado.
 IDENTIFICADOR_DO_TRACE_REAL_PADRAO = "b5bf56100cf9"
+
+# Os outros 19 usuarios na mesma faixa de volume (3000-5000 jobs totais,
+# mesmo criterio objetivo documentado em poc-prewarming/data/README_SELECAO.md)
+# -- ja estavam identificados como "candidatos de validacao de robustez, nao
+# testados ainda" desde a selecao original. Usados para a generalizacao
+# multi-usuario do Estagio A que o pre-projeto promete (secao 7: "a
+# simulacao com traces reais e generalizada para multiplos usuarios
+# independentes"), nunca implementada antes da auditoria de 08/11.
+IDENTIFICADORES_DE_TRACE_MULTIUSUARIO = [
+    "07d5000c817d", "0a91baf066f2", "0db4ac3f62ed", "1480b75a8c96",
+    "262fbc8b0c98", "3d5e1fb89ab2", "41f97a75a037", "4d95fa282778",
+    "6c545bed7d03", "7dd1a2bf0795", "84d246e538dc", "9cc55781f4a6",
+    "aa781180ae8f", "b13fd7656207", "cee22adb1d04", "dcbd95c6bf0f",
+    "e953ad4cd5b7", "f134c9ec05e3", "f5440bdf32a5",
+]
 
 # Lead time fixo do pre-aquecimento (quantos segundos antes do instante
 # previsto o banco comeca a ser aquecido). Nao e varrido no grid search -- e
@@ -97,13 +114,21 @@ def _validar_resultado_standalone(
         )
 
 
-def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str, str]:
+def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada | None, str, str, str]:
     """Executa uma rodada em processo separado (para multiprocessing).
 
     A serializacao do eventos_json acontece aqui, dentro do worker, para
     paralelizar esse custo junto com a simulacao (em vez de empilhar tudo
     no processo principal depois).
+
+    Captura o instante de inicio aqui, dentro do worker: o caminho em lote
+    (executar_todas_as_pendentes) nunca chamava marcar_como_executando antes
+    de processar, entao inicio_da_execucao ficava sempre NULL em producao
+    (achado real na auditoria de 08/11 -- so o caminho sequencial via
+    executar_rodada gravava isso). Repassar daqui pro lote de escrita evita
+    um UPDATE extra por rodada.
     """
+    inicio = datetime.now().isoformat()
     rodada_id, configuracao_dict, caminho_do_trace = argumentos
     try:
         configuracao = ConfiguracaoDaRodada(
@@ -122,9 +147,9 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
         resultado = _executar_estrategia_standalone(configuracao, chegadas, gerador)
         _validar_resultado_standalone(configuracao, resultado)
         eventos_json = _serializar_eventos(resultado)
-        return (rodada_id, resultado, eventos_json, "")
+        return (rodada_id, resultado, eventos_json, "", inicio)
     except Exception:
-        return (rodada_id, None, "", traceback.format_exc())
+        return (rodada_id, None, "", traceback.format_exc(), inicio)
 
 
 def _gerar_chegadas_standalone(
@@ -183,6 +208,8 @@ def _executar_estrategia_standalone(
             chegadas, horas_simuladas, tempo_limite, gerador,
             cenario=cenario,
         )
+    if configuracao.estrategia == Estrategia.HIST:
+        return executar_hist(chegadas, gerador, cenario=cenario)
     funcao_de_previsao, _ = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
     # antecedencia_do_pre_aquecimento (quanto tempo antes do instante previsto
     # comecar a esquentar o banco) e um parametro de implementacao fixo, nao a
@@ -287,13 +314,19 @@ class ExecutorDeExperimentos:
         # que a ignora so gera rodadas identicas repetidas (ja confirmado no
         # banco: E1 tinha 18900 linhas das quais so 150 eram distintas).
         estrategias_sem_timeout_nem_cenario = {Estrategia.E1}
+        # HIST deriva seu proprio tempo de manter-ligado do histograma de
+        # gaps (ver motor/estrategias.py) -- nao usa S como parametro de
+        # entrada, mas ainda usa cenario (a severidade do cold start importa
+        # pro custo mesmo sem timeout configuravel).
+        estrategias_sem_timeout = {Estrategia.HIST}
         estrategias_com_margem = {Estrategia.E4B, Estrategia.E4C}
         estrategias_com_modelo = {Estrategia.E4A, Estrategia.E4B, Estrategia.E4C}
 
         configuracoes = []
         for semente, estrategia, perfil in product(sementes, estrategias, perfis):
             sem_variacao = estrategia in estrategias_sem_timeout_nem_cenario
-            tempos_desta_estrategia = [tempos_limite[0]] if sem_variacao else tempos_limite
+            sem_timeout = sem_variacao or estrategia in estrategias_sem_timeout
+            tempos_desta_estrategia = [tempos_limite[0]] if sem_timeout else tempos_limite
             cenarios_desta_estrategia = [cenarios_de_cold_start[0]] if sem_variacao else cenarios_de_cold_start
             margens_desta_estrategia = margens if estrategia in estrategias_com_margem else [margens[0]]
             modelos_desta_estrategia = modelos_preditivos if estrategia in estrategias_com_modelo else [modelos_preditivos[0]]
@@ -315,6 +348,45 @@ class ExecutorDeExperimentos:
                 ))
         return configuracoes
 
+    def gerar_grade_multiusuario_trace_real(
+        self,
+        sementes: list[int] | None = None,
+        tempo_limite: float = 120.0,
+        margem: float = 15.0,
+        modelo_preditivo: ModeloPreditivo = ModeloPreditivo.RANDOM_FOREST,
+        horas_simuladas: int = 168,
+    ) -> list[ConfiguracaoDaRodada]:
+        """Generalizacao multi-usuario do trace real (Estagio A), conforme o
+        pre-projeto (secao 7). Escopo deliberadamente reduzido: so as 5
+        estrategias centrais da hipotese (E2 baseline, E4a, E4b, E4c, E5),
+        num unico ponto representativo de (S, tau, modelo) em vez do grid
+        completo -- repetir todo o grid principal (S x tau x modelo) para
+        cada um dos 19 usuarios novos multiplicaria o experimento por ~20x,
+        inviavel no tempo disponivel. S=120/tau=15 e o ponto onde E4c mostrou
+        o sinal mais forte no usuario original (ver auditoria de 08/11); essa
+        checagem valida se esse comportamento se generaliza para outros
+        usuarios reais, nao remapeia o espaco de parametros inteiro.
+        """
+        if sementes is None:
+            sementes = list(range(1, 31))
+        estrategias_centrais = [Estrategia.E2, Estrategia.E4A, Estrategia.E4B, Estrategia.E4C, Estrategia.E5]
+        configuracoes = []
+        for semente, estrategia, identificador in product(
+            sementes, estrategias_centrais, IDENTIFICADORES_DE_TRACE_MULTIUSUARIO,
+        ):
+            configuracoes.append(ConfiguracaoDaRodada(
+                semente=semente,
+                estrategia=estrategia,
+                perfil_de_carga=PerfilDeCarga.TRACE_REAL,
+                horas_simuladas=horas_simuladas,
+                margem_de_conservadorismo=margem if estrategia in (Estrategia.E4B, Estrategia.E4C) else 0.0,
+                tempo_limite_de_suspensao_segundos=tempo_limite,
+                identificador_do_trace=identificador,
+                cenario_de_cold_start=CenarioDeColdStart.MODERADO,
+                modelo_preditivo=modelo_preditivo,
+            ))
+        return configuracoes
+
     def registrar_grade(self, configuracoes: list[ConfiguracaoDaRodada]) -> int:
         """Registra todas as configuracoes no banco, pulando as ja existentes, em lote."""
         chaves_existentes = self.banco.buscar_chaves_existentes()
@@ -329,6 +401,7 @@ class ExecutorDeExperimentos:
                 configuracao.margem_de_conservadorismo,
                 configuracao.cenario_de_cold_start.value,
                 configuracao.modelo_preditivo.value,
+                configuracao.identificador_do_trace,
             )
             not in chaves_existentes
         ]
@@ -435,7 +508,7 @@ class ExecutorDeExperimentos:
 
         concluidas = 0
         falhas = 0
-        lote_de_sucesso: list[tuple[int, ResultadoDaRodada, str]] = []
+        lote_de_sucesso: list[tuple[int, ResultadoDaRodada, str, str]] = []
         lote_de_falha: list[tuple[int, str]] = []
 
         parametros = self.banco.parametros_de_conexao
@@ -451,7 +524,7 @@ class ExecutorDeExperimentos:
                     concluidas += len(lote_de_sucesso)
                 except Exception as erro_salvamento:
                     banco_de_escrita.marcar_varias_como_falha(
-                        [(rid, str(erro_salvamento)) for rid, _, _ in lote_de_sucesso],
+                        [(rid, str(erro_salvamento)) for rid, _, _, _ in lote_de_sucesso],
                     )
                     falhas += len(lote_de_sucesso)
                 lote_de_sucesso.clear()
@@ -461,11 +534,11 @@ class ExecutorDeExperimentos:
                 lote_de_falha.clear()
 
         with Pool(processes=numero_de_processos) as pool:
-            for indice, (rodada_id, resultado, eventos_json, erro) in enumerate(
+            for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
                 pool.imap_unordered(_executar_rodada_isolada, argumentos),
             ):
                 if resultado is not None:
-                    lote_de_sucesso.append((rodada_id, resultado, eventos_json))
+                    lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
                 else:
                     lote_de_falha.append((rodada_id, erro))
                 if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
