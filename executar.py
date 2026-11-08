@@ -48,6 +48,18 @@ def main() -> None:
         modelos_preditivos=modelos,
     )
     logger.info("Total de configuracoes geradas: %d", len(configuracoes))
+
+    if caminho_do_trace is not None:
+        configuracoes_multiusuario = executor.gerar_grade_multiusuario_trace_real(
+            sementes=configuracao.grade.sementes,
+            horas_simuladas=configuracao.grade.horas_simuladas,
+        )
+        logger.info(
+            "Configuracoes multi-usuario (trace real, generalizacao do Estagio A): %d",
+            len(configuracoes_multiusuario),
+        )
+        configuracoes = configuracoes + configuracoes_multiusuario
+
     registradas = executor.registrar_grade(configuracoes)
     logger.info("Rodadas novas registradas: %d", registradas)
     contagem = executor.banco.contar_por_estado()
