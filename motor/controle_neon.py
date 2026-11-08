@@ -18,7 +18,7 @@ class ControleDoNeon:
         porta: int = 55432,
         usuario: str = "cloud_admin",
         banco: str = "postgres",
-        caminho_do_neon: str = "/home/araujo/Desenvolvimento/Projetos/Nova-Proposta-TCC/poc-prewarming/neon-oss",
+        caminho_do_neon: str = "/home/araujo/Desenvolvimento/Projetos/Ecossistema-Kalimos/tcc/poc-prewarming/neon-oss",
     ):
         self.host = host
         self.porta = porta
