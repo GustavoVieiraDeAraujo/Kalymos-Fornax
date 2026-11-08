@@ -28,8 +28,27 @@ class PreditorDeProximaChegada:
         self.tamanho_maximo_do_historico_de_treino = tamanho_maximo_do_historico_de_treino
         self.carga_e_aleatoria = False
 
-    def _extrair_features(self, intervalos: list[float], indice: int) -> list[float]:
-        """Extrai features de uma posicao do historico de intervalos."""
+    def _extrair_features(
+        self,
+        chegadas_contexto: list[float],
+        intervalos: list[float],
+        indice: int,
+    ) -> list[float]:
+        """Extrai features de uma posicao do historico de intervalos.
+
+        `chegadas_contexto` e a lista de instantes absolutos alinhada com
+        `intervalos` (chegadas_contexto[i+1] - chegadas_contexto[i] ==
+        intervalos[i]) -- usada so pra derivar hora_do_dia e a contagem na
+        ultima hora, nao pra reconstruir o lag em si (esse continua vindo so
+        de `intervalos`, como antes).
+
+        hora_do_dia e contagem_na_ultima_hora: features que o pre-projeto
+        (secao 7) promete desde a redacao original ("expandido
+        progressivamente para incluir hora do dia e contagem de eventos na
+        ultima hora") e que nunca tinham sido implementadas -- achado real
+        da auditoria de 08/11/2026, corrigido aqui antes do grid principal
+        avancar significativamente (estava em <1% quando isso foi achado).
+        """
         janela = self.tamanho_da_janela_de_features
         inicio = max(0, indice - janela + 1)
         intervalos_recentes = intervalos[inicio:indice + 1]
@@ -39,13 +58,41 @@ class PreditorDeProximaChegada:
         desvio = np.std(intervalos_recentes)
         minimo = min(intervalos_recentes)
         maximo = max(intervalos_recentes)
+
+        instante_atual = chegadas_contexto[indice + 1]
+        hora_do_dia = (instante_atual % 86400.0) / 3600.0
+        contagem_na_ultima_hora = float(sum(
+            1 for t in chegadas_contexto[:indice + 2]
+            if instante_atual - 3600.0 <= t <= instante_atual
+        ))
+
         return [
             *intervalos_recentes,
             float(media),
             float(desvio),
             float(minimo),
             float(maximo),
+            hora_do_dia,
+            contagem_na_ultima_hora,
         ]
+
+    # Nomes das features na mesma ordem que _extrair_features retorna --
+    # usado por obter_importancia_das_features() pra reportar a importancia
+    # nativa do RandomForest por nome, nao so por indice (pre-projeto, secao
+    # 8, item 3: "o trabalho reportara a importancia relativa de cada
+    # feature").
+    def _nomes_das_features(self) -> list[str]:
+        lags = [f"lag_{i + 1}" for i in range(self.tamanho_da_janela_de_features)]
+        return lags + ["media", "desvio", "minimo", "maximo", "hora_do_dia", "contagem_na_ultima_hora"]
+
+    def obter_importancia_das_features(self) -> dict[str, float] | None:
+        """Retorna {nome_da_feature: importancia}, ou None se o modelo ainda
+        nao foi treinado. Usa o indice nativo do RandomForest
+        (feature_importances_), exatamente como o pre-projeto especifica."""
+        if not self.modelo_treinado:
+            return None
+        importancias = self.modelo.feature_importances_
+        return dict(zip(self._nomes_das_features(), (float(v) for v in importancias)))
 
     def _calcular_intervalos(self, chegadas: list[float]) -> list[float]:
         return [
@@ -80,6 +127,10 @@ class PreditorDeProximaChegada:
         if len(intervalos_completos) < self.tamanho_minimo_do_historico:
             return
         intervalos = intervalos_completos[-self.tamanho_maximo_do_historico_de_treino:]
+        # chegadas_contexto alinhado com `intervalos`: len(intervalos)+1
+        # instantes absolutos, pra hora_do_dia/contagem_na_ultima_hora em
+        # _extrair_features (ver docstring de la).
+        chegadas_contexto = chegadas[-(len(intervalos) + 1):]
         self.carga_e_aleatoria = self._detectar_aleatoriedade(intervalos)
         if self.carga_e_aleatoria:
             self.modelo_treinado = False
@@ -88,7 +139,7 @@ class PreditorDeProximaChegada:
         alvos = []
         janela = self.tamanho_da_janela_de_features
         for indice in range(janela, len(intervalos)):
-            vetor = self._extrair_features(intervalos, indice - 1)
+            vetor = self._extrair_features(chegadas_contexto, intervalos, indice - 1)
             features.append(vetor)
             alvos.append(intervalos[indice])
         if len(features) < 5:
@@ -107,7 +158,7 @@ class PreditorDeProximaChegada:
             self.treinar(chegadas)
             if not self.modelo_treinado:
                 return None
-        vetor = self._extrair_features(intervalos, len(intervalos) - 1)
+        vetor = self._extrair_features(chegadas, intervalos, len(intervalos) - 1)
         intervalo_previsto = float(self.modelo.predict([vetor])[0])
         if intervalo_previsto <= 0:
             return None
