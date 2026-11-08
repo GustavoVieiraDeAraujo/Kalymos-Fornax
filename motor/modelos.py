@@ -8,6 +8,7 @@ class Estrategia(Enum):
     E1 = "sempre_ligado"
     E2 = "scale_to_zero"
     E3 = "pre_aquecimento_fixo"
+    HIST = "hist"
     E4A = "pre_aquecimento_adaptativo"
     E4B = "desligamento_ativo"
     E4C = "bidirecional"
@@ -79,7 +80,13 @@ class ResultadoDaRodada:
     latencia_media_segundos: float = 0.0
     latencia_maxima_segundos: float = 0.0
     tempo_total_de_espera_segundos: float = 0.0
-    acuracia_do_preditor: float | None = None
+    # Nome deliberadamente neutro: o significado exato depende da estrategia.
+    # Em E4b/E4c e a PRECISAO DAS DECISOES DE DESLIGAMENTO (definicao do
+    # pre-projeto: decisoes corretas / decisoes totais de desligar
+    # antecipadamente). Em E4a (que nunca decide desligar) e a fracao de
+    # previsoes de gap com erro relativo abaixo de 30% -- uma nocao de
+    # acuracia diferente, ja que nao ha decisao de desligamento para medir.
+    acuracia_da_decisao_preditiva: float | None = None
     custo_do_banco_ligado: float = 0.0
     custo_da_espera_por_cold_start: float = 0.0
     eventos: list[EventoDeRequisicao] = field(default_factory=list)
