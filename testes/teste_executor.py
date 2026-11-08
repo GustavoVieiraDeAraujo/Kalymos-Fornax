@@ -33,25 +33,32 @@ def _criar_executor():
 def teste_gerar_grade_padrao():
     """Cada estrategia so cruza com as dimensoes que de fato usa (ver
     motor/estrategias.py e o comentario em gerar_grade_de_simulacao): E1 nao
-    varia tempo_limite/cenario; so E4b/E4c variam margem (tau); so
-    E4a/E4b/E4c variam modelo_preditivo. Sem caminho_do_trace configurado
-    (como aqui), o perfil TRACE_REAL nao entra na grade."""
+    varia tempo_limite/cenario; HIST varia cenario mas nao tempo_limite (o
+    timeout emerge do histograma, nao e parametro de entrada); so E4b/E4c
+    variam margem (tau); so E4a/E4b/E4c variam modelo_preditivo. Sem
+    caminho_do_trace configurado (como aqui), o perfil TRACE_REAL nao entra
+    na grade."""
     executor = _criar_executor()
     configuracoes = executor.gerar_grade_de_simulacao()
     sementes, perfis = 30, 5
     tempos_limite, cenarios, margens, modelos = 6, 3, 5, 3
 
     esperado_e1 = sementes * perfis
+    esperado_hist = sementes * perfis * cenarios
     esperado_e2_e3_e5 = sementes * perfis * tempos_limite * cenarios
     esperado_e4a = sementes * perfis * tempos_limite * cenarios * modelos
     esperado_e4b_e4c = sementes * perfis * tempos_limite * cenarios * margens * modelos
-    esperado = esperado_e1 + 3 * esperado_e2_e3_e5 + esperado_e4a + 2 * esperado_e4b_e4c
+    esperado = (
+        esperado_e1 + esperado_hist + 3 * esperado_e2_e3_e5
+        + esperado_e4a + 2 * esperado_e4b_e4c
+    )
     assert len(configuracoes) == esperado
 
     por_estrategia = {}
     for c in configuracoes:
         por_estrategia[c.estrategia] = por_estrategia.get(c.estrategia, 0) + 1
     assert por_estrategia[Estrategia.E1] == esperado_e1
+    assert por_estrategia[Estrategia.HIST] == esperado_hist
     assert por_estrategia[Estrategia.E2] == esperado_e2_e3_e5
     assert por_estrategia[Estrategia.E3] == esperado_e2_e3_e5
     assert por_estrategia[Estrategia.E5] == esperado_e2_e3_e5
@@ -65,6 +72,11 @@ def teste_gerar_grade_padrao():
     configs_e1 = [c for c in configuracoes if c.estrategia == Estrategia.E1]
     assert len({c.tempo_limite_de_suspensao_segundos for c in configs_e1}) == 1
     assert len({c.cenario_de_cold_start for c in configs_e1}) == 1
+
+    # HIST varia cenario mas nao tempo_limite.
+    configs_hist = [c for c in configuracoes if c.estrategia == Estrategia.HIST]
+    assert len({c.tempo_limite_de_suspensao_segundos for c in configs_hist}) == 1
+    assert len({c.cenario_de_cold_start for c in configs_hist}) == cenarios
 
     # So E4b/E4c deveriam variar margem_de_conservadorismo de verdade.
     configs_e2 = [c for c in configuracoes if c.estrategia == Estrategia.E2]
@@ -155,7 +167,7 @@ def teste_executar_rodada_isolada_com_trace_real_mal_configurado_falha_em_vez_de
         # entao as chegadas ficam vazias e a validacao tem que pegar isso.
         arq.write("job,inst,outro_usuario,Running,100.0,\n")
         caminho = arq.name
-    rodada_id, resultado, eventos_json, erro = _executar_rodada_isolada((1, configuracao_dict, caminho))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((1, configuracao_dict, caminho))
     os.unlink(caminho)
     assert resultado is None
     assert "zero" in erro.lower() or "numero_de_requisicoes" in erro
@@ -859,7 +871,7 @@ def teste_executar_rodada_isolada_retorna_resultado_em_caso_de_sucesso():
         "margem_de_conservadorismo": 1.0,
         "tempo_limite_de_suspensao_segundos": 60.0,
     }
-    rodada_id, resultado, eventos_json, erro = _executar_rodada_isolada((99, configuracao_dict, None))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None))
     assert rodada_id == 99
     assert resultado is not None
     assert resultado.numero_de_cold_starts == 0
@@ -878,7 +890,7 @@ def teste_executar_rodada_isolada_retorna_erro_em_caso_de_falha():
         "margem_de_conservadorismo": 1.0,
         "tempo_limite_de_suspensao_segundos": 60.0,
     }
-    rodada_id, resultado, eventos_json, erro = _executar_rodada_isolada((99, configuracao_dict, None))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None))
     assert rodada_id == 99
     assert resultado is None
     assert eventos_json == ""
