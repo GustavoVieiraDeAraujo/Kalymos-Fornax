@@ -191,6 +191,15 @@ def _horas_simuladas_efetivas(configuracao: ConfiguracaoDaRodada, chegadas: list
     return configuracao.horas_simuladas
 
 
+def _anexar_importancia_das_features(resultado: ResultadoDaRodada, preditor) -> None:
+    """So PreditorDeProximaChegada (RandomForest) expoe importancia nativa de
+    feature -- media_movel/regressao_linear nao tem esse conceito (nao sao
+    modelos de arvore). Pre-projeto secao 8, item 3."""
+    obter = getattr(preditor, "obter_importancia_das_features", None)
+    if obter is not None:
+        resultado.importancia_das_features = obter()
+
+
 def _executar_estrategia_standalone(
     configuracao: ConfiguracaoDaRodada,
     chegadas: list[float],
@@ -210,7 +219,7 @@ def _executar_estrategia_standalone(
         )
     if configuracao.estrategia == Estrategia.HIST:
         return executar_hist(chegadas, gerador, cenario=cenario)
-    funcao_de_previsao, _ = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
+    funcao_de_previsao, preditor = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
     # antecedencia_do_pre_aquecimento (quanto tempo antes do instante previsto
     # comecar a esquentar o banco) e um parametro de implementacao fixo, nao a
     # variavel experimental: o grid search do pre-projeto e sobre S e tau (a
@@ -222,20 +231,26 @@ def _executar_estrategia_standalone(
     antecedencia = ANTECEDENCIA_DE_PRE_AQUECIMENTO_PADRAO_SEGUNDOS
     margem = configuracao.margem_de_conservadorismo
     if configuracao.estrategia == Estrategia.E4A:
-        return executar_pre_aquecimento_adaptativo(
+        resultado = executar_pre_aquecimento_adaptativo(
             chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
             cenario=cenario,
         )
+        _anexar_importancia_das_features(resultado, preditor)
+        return resultado
     if configuracao.estrategia == Estrategia.E4B:
-        return executar_desligamento_ativo(
+        resultado = executar_desligamento_ativo(
             chegadas, tempo_limite, gerador, funcao_de_previsao,
             margem_de_conservadorismo=margem, cenario=cenario,
         )
+        _anexar_importancia_das_features(resultado, preditor)
+        return resultado
     if configuracao.estrategia == Estrategia.E4C:
-        return executar_bidirecional(
+        resultado = executar_bidirecional(
             chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
             margem_de_conservadorismo=margem, cenario=cenario,
         )
+        _anexar_importancia_das_features(resultado, preditor)
+        return resultado
     if configuracao.estrategia == Estrategia.E5:
         return executar_sinal_explicito(
             chegadas, tempo_limite, gerador, antecedencia,
