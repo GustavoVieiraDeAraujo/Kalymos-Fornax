@@ -407,7 +407,7 @@ def executar_pre_aquecimento_adaptativo(
         ativo_ate = max(ativo_ate, novo_fim)
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
-        if proxima_chegada_prevista is not None:
+        if proxima_chegada_prevista is not None and indice >= REQUISICOES_DE_BURN_IN:
             previsoes_totais += 1
             if indice + 1 < len(chegadas):
                 proxima_real = chegadas[indice + 1]
@@ -488,10 +488,10 @@ def executar_desligamento_ativo(
                     decisoes_de_desligamento_totais += 1
                     if gap_real >= tempo_limite_de_suspensao:
                         decisoes_de_desligamento_corretas += 1
-                desligamento_antecipado = instante + 1.0
-                if desligamento_antecipado < ativo_ate:
-                    janelas[-1] = (instante, desligamento_antecipado)
-                    ativo_ate = desligamento_antecipado
+                    desligamento_antecipado = instante + 1.0
+                    if desligamento_antecipado < ativo_ate:
+                        janelas[-1] = (instante, desligamento_antecipado)
+                        ativo_ate = desligamento_antecipado
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
     acuracia = (
         decisoes_de_desligamento_corretas / decisoes_de_desligamento_totais
@@ -566,10 +566,10 @@ def executar_bidirecional(
                     decisoes_de_desligamento_totais += 1
                     if gap_real >= tempo_limite_de_suspensao:
                         decisoes_de_desligamento_corretas += 1
-                desligamento_antecipado = instante + 1.0
-                if desligamento_antecipado < ativo_ate:
-                    janelas[-1] = (instante, desligamento_antecipado)
-                    ativo_ate = desligamento_antecipado
+                    desligamento_antecipado = instante + 1.0
+                    if desligamento_antecipado < ativo_ate:
+                        janelas[-1] = (instante, desligamento_antecipado)
+                        ativo_ate = desligamento_antecipado
             # Mesmo raciocinio de executar_pre_aquecimento_adaptativo: nao
             # agenda pre-aquecimento para uma previsao alem da ultima chegada
             # real da rodada, nem se o alvo ja estiver coberto.
