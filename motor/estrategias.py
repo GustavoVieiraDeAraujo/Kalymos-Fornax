@@ -385,6 +385,9 @@ def executar_pre_aquecimento_adaptativo(
     previsoes_corretas = 0
     previsoes_totais = 0
     for indice, instante in enumerate(chegadas):
+        janelas_de_pre_aquecimento = [
+            (s, e) for s, e in janelas_de_pre_aquecimento if e >= instante
+        ]
         coberto_por_pre_aquecimento = any(
             inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
         )
@@ -531,6 +534,9 @@ def executar_bidirecional(
     decisoes_de_desligamento_corretas = 0
     decisoes_de_desligamento_totais = 0
     for indice, instante in enumerate(chegadas):
+        janelas_de_pre_aquecimento = [
+            (s, e) for s, e in janelas_de_pre_aquecimento if e >= instante
+        ]
         coberto_por_pre_aquecimento = any(
             inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
         )
@@ -614,6 +620,9 @@ def executar_sinal_explicito(
     janelas_de_pre_aquecimento: list[tuple[float, float]] = []
     gerador_ruido = gerador_de_ruido or gerador
     for indice, instante in enumerate(chegadas):
+        janelas_de_pre_aquecimento = [
+            (s, e) for s, e in janelas_de_pre_aquecimento if e >= instante
+        ]
         coberto_por_pre_aquecimento = any(
             inicio <= instante <= fim for inicio, fim in janelas_de_pre_aquecimento
         )
