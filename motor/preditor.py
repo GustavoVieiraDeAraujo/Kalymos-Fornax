@@ -123,14 +123,12 @@ class PreditorDeProximaChegada:
         cresça com o tamanho total do historico (o que tornaria o custo
         acumulado da simulacao quadratico no numero de chegadas).
         """
-        intervalos_completos = self._calcular_intervalos(chegadas)
+        chegadas_janela = chegadas[-(self.tamanho_maximo_do_historico_de_treino + 1):]
+        intervalos_completos = self._calcular_intervalos(chegadas_janela)
         if len(intervalos_completos) < self.tamanho_minimo_do_historico:
             return
-        intervalos = intervalos_completos[-self.tamanho_maximo_do_historico_de_treino:]
-        # chegadas_contexto alinhado com `intervalos`: len(intervalos)+1
-        # instantes absolutos, pra hora_do_dia/contagem_na_ultima_hora em
-        # _extrair_features (ver docstring de la).
-        chegadas_contexto = chegadas[-(len(intervalos) + 1):]
+        intervalos = intervalos_completos
+        chegadas_contexto = chegadas_janela
         self.carga_e_aleatoria = self._detectar_aleatoriedade(intervalos)
         if self.carga_e_aleatoria:
             self.modelo_treinado = False
@@ -151,14 +149,15 @@ class PreditorDeProximaChegada:
 
     def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
         """Retorna o instante previsto da proxima chegada, ou None se nao conseguir."""
-        intervalos = self._calcular_intervalos(chegadas)
+        chegadas_janela = chegadas[-(self.tamanho_maximo_do_historico_de_treino + 1):]
+        intervalos = self._calcular_intervalos(chegadas_janela)
         if len(intervalos) < self.tamanho_minimo_do_historico:
             return None
         if not self.modelo_treinado:
             self.treinar(chegadas)
             if not self.modelo_treinado:
                 return None
-        vetor = self._extrair_features(chegadas, intervalos, len(intervalos) - 1)
+        vetor = self._extrair_features(chegadas_janela, intervalos, len(intervalos) - 1)
         intervalo_previsto = float(self.modelo.predict([vetor])[0])
         if intervalo_previsto <= 0:
             return None
