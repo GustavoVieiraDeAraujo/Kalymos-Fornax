@@ -173,9 +173,10 @@ class PreditorMediaMovel:
     def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
         if len(chegadas) < 3:
             return None
+        chegadas_janela = chegadas[-(self.tamanho_da_janela + 1):]
         intervalos = [
-            chegadas[i] - chegadas[i - 1]
-            for i in range(1, len(chegadas))
+            chegadas_janela[i] - chegadas_janela[i - 1]
+            for i in range(1, len(chegadas_janela))
         ]
         janela = intervalos[-self.tamanho_da_janela:]
         media = sum(janela) / len(janela)
@@ -193,9 +194,10 @@ class PreditorRegressaoLinear:
     def prever(self, chegadas: list[float], instante_atual: float) -> float | None:
         if len(chegadas) < 4:
             return None
+        chegadas_janela = chegadas[-(self.tamanho_da_janela + 1):]
         intervalos = [
-            chegadas[i] - chegadas[i - 1]
-            for i in range(1, len(chegadas))
+            chegadas_janela[i] - chegadas_janela[i - 1]
+            for i in range(1, len(chegadas_janela))
         ]
         janela = intervalos[-self.tamanho_da_janela:]
         if len(janela) < 3:
