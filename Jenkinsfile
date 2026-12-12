@@ -10,7 +10,7 @@ pipeline {
   }
 
   environment {
-    IMAGEM = "tcc-pipeline:${env.BRANCH_NAME}-${env.BUILD_NUMBER}"
+    IMAGEM = "kalymos-fornax:${env.BRANCH_NAME}-${env.BUILD_NUMBER}"
     MAGELLAN = "/home/admin/magellan"
   }
 
@@ -47,6 +47,7 @@ pipeline {
           ESC=$(printf "\\033"); VERDE="${ESC}[32m"; RESET="${ESC}[0m"
           docker build --target producao -t "$IMAGEM" ./
           echo "${VERDE}OK:${RESET} imagem construída: $IMAGEM"
+          docker tag "$IMAGEM" kalymos-fornax:latest
         '''
       }
     }
@@ -73,9 +74,6 @@ pipeline {
         sh '''
           set -e +x
           ESC=$(printf "\\033"); VERDE="${ESC}[32m"; RESET="${ESC}[0m"
-
-          echo "INFO: taggeando como latest para o compose usar"
-          docker tag "$IMAGEM" tcc-pipeline:latest
 
           echo "INFO: subindo container via compose (mantém hardening e redes)"
           cd "$MAGELLAN"
@@ -111,8 +109,8 @@ pipeline {
       steps {
         sh '''
           set -e +x
-          echo "INFO: removendo imagens antigas do tcc-pipeline (mantendo as 3 mais recentes)"
-          antigas=$(docker images tcc-pipeline --format "{{.Tag}}" \
+          echo "INFO: removendo imagens antigas do kalymos-fornax (mantendo as 3 mais recentes)"
+          antigas=$(docker images kalymos-fornax --format "{{.Tag}}" \
             | grep "^main-" \
             | sort -t- -k2 -n -r \
             | tail -n +4)
@@ -120,8 +118,8 @@ pipeline {
             echo "   nada pra remover"
           else
             for tag in $antigas; do
-              echo "   removendo tcc-pipeline:$tag"
-              docker rmi "tcc-pipeline:$tag" >/dev/null 2>&1 || true
+              echo "   removendo kalymos-fornax:$tag"
+              docker rmi "kalymos-fornax:$tag" >/dev/null 2>&1 || true
             done
           fi
         '''
@@ -134,7 +132,7 @@ pipeline {
       echo "\u001B[32mOK:\u001B[0m deploy concluído: ${IMAGEM} rodando"
     }
     failure {
-      echo "\u001B[31mERRO:\u001B[0m TCC_PIPELINE_DEPLOY_FALHOU build=${env.BUILD_NUMBER} branch=${env.BRANCH_NAME}"
+      echo "\u001B[31mERRO:\u001B[0m KALYMOS_FORNAX_DEPLOY_FALHOU build=${env.BUILD_NUMBER} branch=${env.BRANCH_NAME}"
     }
     always {
       cleanWs()
