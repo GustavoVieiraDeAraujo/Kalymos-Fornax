@@ -32,7 +32,7 @@ pipeline {
           sh '''
             set -e +x
             ESC=$(printf "\\033"); VERDE="${ESC}[32m"; AMARELO="${ESC}[33m"; RESET="${ESC}[0m"
-            if git push "http://${GITEA_USER}:${GITEA_TOKEN}@docker-gitea-1:3000/admin/Cold-Start-Serveless-Pipeline.git" HEAD:main --force; then
+            if git push "http://${GITEA_USER}:${GITEA_TOKEN}@docker-gitea-1:3000/admin/Kalymos-Cold-Start.git" HEAD:main --force; then
               echo "${VERDE}OK:${RESET} Gitea atualizado com o estado atual do GitHub"
             else
               echo "${AMARELO}ALERTA:${RESET} nao consegui sincronizar com o Gitea (nao interrompe o deploy)"
