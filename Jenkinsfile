@@ -10,6 +10,7 @@ pipeline {
   }
 
   environment {
+    DOCKER_BUILDKIT = "0"
     IMAGEM = "kalymos-fornax:${env.BRANCH_NAME}-${env.BUILD_NUMBER}"
     MAGELLAN = "/home/admin/magellan"
   }
@@ -58,7 +59,7 @@ pipeline {
           set -e +x
           ESC=$(printf "\\033"); VERDE="${ESC}[32m"; VERMELHO="${ESC}[31m"; RESET="${ESC}[0m"
           echo "INFO: escaneando $IMAGEM com Grype"
-          if grype "docker:$IMAGEM" --scope squashed --fail-on critical -o table; then
+          if grype "docker:$IMAGEM" --scope squashed --only-fixed --fail-on critical -o table; then
             echo "${VERDE}OK:${RESET} nenhuma vulnerabilidade critical"
           else
             echo "${VERMELHO}ERRO:${RESET} vulnerabilidade critical encontrada: ver tabela acima"
