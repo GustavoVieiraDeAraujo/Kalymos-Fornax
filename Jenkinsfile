@@ -72,16 +72,70 @@ pipeline {
     stage('Deploy Producao') {
       when { branch 'main' }
       steps {
-        sh '''
-          set -e +x
-          ESC=$(printf "\\033"); VERDE="${ESC}[32m"; RESET="${ESC}[0m"
+        withCredentials([string(credentialsId: 'fornax-pg-senha', variable: 'TCC_PG_SENHA')]) {
+          sh '''
+            set -e +x
+            ESC=$(printf "\\033"); VERDE="${ESC}[32m"; VERMELHO="${ESC}[31m"; RESET="${ESC}[0m"
 
-          echo "INFO: subindo container via compose (mantém hardening e redes)"
-          cd "$MAGELLAN"
-          docker compose -f docker-compose-publico.yml up -d --no-deps --no-build tcc-pipeline
+            echo "INFO: verificando saúde do postgres"
+            PG_STATUS=$(docker inspect --format="{{.State.Health.Status}}" pub-coldstart-postgres 2>/dev/null || echo "ausente")
+            if [ "$PG_STATUS" != "healthy" ]; then
+              echo "${VERMELHO}ERRO:${RESET} pub-coldstart-postgres não está healthy (status: $PG_STATUS)"
+              exit 1
+            fi
+            echo "${VERDE}OK:${RESET} postgres saudável"
 
-          echo "${VERDE}OK:${RESET} container iniciado"
-        '''
+            if docker inspect pub-tcc-pipeline-1 >/dev/null 2>&1; then
+              echo "INFO: guardando container anterior como fallback"
+              docker rm -f pub-tcc-pipeline-1-anterior >/dev/null 2>&1 || true
+              docker stop pub-tcc-pipeline-1 >/dev/null
+              docker network disconnect pub-coldstart pub-tcc-pipeline-1 >/dev/null 2>&1 || true
+              docker rename pub-tcc-pipeline-1 pub-tcc-pipeline-1-anterior
+            else
+              echo "INFO: nenhum container anterior: primeiro deploy via Jenkins"
+            fi
+
+            echo "INFO: criando container novo a partir de $IMAGEM"
+            docker create \\
+              --name pub-tcc-pipeline-1 \\
+              --label kalymos.zona=publica \\
+              --cgroup-parent magellan.slice \\
+              --read-only \\
+              --cap-drop ALL \\
+              --security-opt no-new-privileges:true \\
+              --restart unless-stopped \\
+              --network pub-coldstart \\
+              -e TCC_PG_SENHA="$TCC_PG_SENHA" \\
+              -v /home/admin/magellan/apps/coldstart/pipeline/data:/app/data:ro \\
+              --tmpfs /tmp \\
+              --memory 4g \\
+              --cpus 5 \\
+              --pids-limit 200 \\
+              "$IMAGEM" > /dev/null
+
+            echo "INFO: iniciando container"
+            docker start pub-tcc-pipeline-1 > /dev/null
+            echo "${VERDE}OK:${RESET} container no ar, versão anterior preservada até o health check passar"
+          '''
+        }
+      }
+      post {
+        failure {
+          sh '''
+            set -e +x
+            ESC=$(printf "\\033"); VERDE="${ESC}[32m"; AMARELO="${ESC}[33m"; RESET="${ESC}[0m"
+            echo "ALERTA: falha ao criar/iniciar o container novo, revertendo pro anterior"
+            docker rm -f pub-tcc-pipeline-1 >/dev/null 2>&1 || true
+            if docker inspect pub-tcc-pipeline-1-anterior >/dev/null 2>&1; then
+              docker rename pub-tcc-pipeline-1-anterior pub-tcc-pipeline-1
+              docker network connect pub-coldstart pub-tcc-pipeline-1 >/dev/null 2>&1 || true
+              docker start pub-tcc-pipeline-1 >/dev/null
+              echo "${VERDE}OK:${RESET} rollback concluído, versão anterior está no ar"
+            else
+              echo "${AMARELO}ALERTA:${RESET} sem versão anterior, serviço ficou fora do ar"
+            fi
+          '''
+        }
       }
     }
 
