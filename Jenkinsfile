@@ -78,9 +78,9 @@ pipeline {
             ESC=$(printf "\\033"); VERDE="${ESC}[32m"; VERMELHO="${ESC}[31m"; RESET="${ESC}[0m"
 
             echo "INFO: verificando saúde do postgres"
-            PG_STATUS=$(docker inspect --format="{{.State.Health.Status}}" pub-coldstart-postgres 2>/dev/null || echo "ausente")
+            PG_STATUS=$(docker inspect --format="{{.State.Health.Status}}" pub-coldstart-postgres-1 2>/dev/null || echo "ausente")
             if [ "$PG_STATUS" != "healthy" ]; then
-              echo "${VERMELHO}ERRO:${RESET} pub-coldstart-postgres não está healthy (status: $PG_STATUS)"
+              echo "${VERMELHO}ERRO:${RESET} pub-coldstart-postgres-1 não está healthy (status: $PG_STATUS)"
               exit 1
             fi
             echo "${VERDE}OK:${RESET} postgres saudável"
