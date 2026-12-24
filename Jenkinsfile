@@ -107,6 +107,7 @@ pipeline {
               --network pub-coldstart \\
               -e TCC_PG_SENHA="$TCC_PG_SENHA" \\
               -v /home/admin/magellan/apps/coldstart/pipeline/data:/app/data:ro \\
+              -v /home/admin/magellan/apps/coldstart/pipeline/configuracao.yaml:/app/configuracao.yaml:ro \\
               --tmpfs /tmp \\
               --memory 4g \\
               --cpus 5 \\
