@@ -257,4 +257,3 @@ pytest
 # O arquivo resultados.db sera gerado na raiz do projeto
 # Copie-o para o Cold-Start-Serveless-Back-End para servir via API
 ```
-
