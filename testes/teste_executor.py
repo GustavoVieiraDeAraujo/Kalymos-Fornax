@@ -167,7 +167,7 @@ def teste_executar_rodada_isolada_com_trace_real_mal_configurado_falha_em_vez_de
         # entao as chegadas ficam vazias e a validacao tem que pegar isso.
         arq.write("job,inst,outro_usuario,Running,100.0,\n")
         caminho = arq.name
-    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((1, configuracao_dict, caminho))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((1, configuracao_dict, caminho, 20.0))
     os.unlink(caminho)
     assert resultado is None
     assert "zero" in erro.lower() or "numero_de_requisicoes" in erro
@@ -871,7 +871,7 @@ def teste_executar_rodada_isolada_retorna_resultado_em_caso_de_sucesso():
         "margem_de_conservadorismo": 1.0,
         "tempo_limite_de_suspensao_segundos": 60.0,
     }
-    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None, 20.0))
     assert rodada_id == 99
     assert resultado is not None
     assert resultado.numero_de_cold_starts == 0
@@ -890,7 +890,7 @@ def teste_executar_rodada_isolada_retorna_erro_em_caso_de_falha():
         "margem_de_conservadorismo": 1.0,
         "tempo_limite_de_suspensao_segundos": 60.0,
     }
-    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None))
+    rodada_id, resultado, eventos_json, erro, _inicio = _executar_rodada_isolada((99, configuracao_dict, None, 20.0))
     assert rodada_id == 99
     assert resultado is None
     assert eventos_json == ""
