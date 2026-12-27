@@ -219,7 +219,10 @@ def _executar_estrategia_standalone(
         )
     if configuracao.estrategia == Estrategia.HIST:
         return executar_hist(chegadas, gerador, cenario=cenario)
-    funcao_de_previsao, preditor = criar_funcao_de_previsao(configuracao.modelo_preditivo.value)
+    funcao_de_previsao, preditor = criar_funcao_de_previsao(
+        configuracao.modelo_preditivo.value,
+        horizonte_segundos=tempo_limite,
+    )
     # antecedencia_do_pre_aquecimento (quanto tempo antes do instante previsto
     # comecar a esquentar o banco) e um parametro de implementacao fixo, nao a
     # variavel experimental: o grid search do pre-projeto e sobre S e tau (a
