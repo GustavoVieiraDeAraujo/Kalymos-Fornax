@@ -13,7 +13,12 @@ from motor.modelos import (
 
 
 CUSTO_POR_SEGUNDO_ATIVO = 1.0
-CUSTO_DA_ESPERA_POR_SEGUNDO = 20.0 * CUSTO_POR_SEGUNDO_ATIVO
+# Penalidade de referencia (20 unidades/s) usada como padrao quando a
+# penalidade nao vem da configuracao da rodada. O executor sempre passa o
+# valor da configuracao; essa constante so e usada nos testes unitarios e
+# quando as funcoes sao chamadas diretamente fora do executor.
+PENALIDADE_DE_COLD_START_PADRAO = 20.0
+CUSTO_DA_ESPERA_POR_SEGUNDO = PENALIDADE_DE_COLD_START_PADRAO * CUSTO_POR_SEGUNDO_ATIVO
 
 # Primeiras N requisicoes de cada rodada: o RandomForest ainda esta imaturo
 # (poucos dados de treino), entao E4b/E4c agem como E2 nesse periodo --
@@ -129,12 +134,15 @@ def _construir_resultado(
     eventos: list[EventoDeRequisicao],
     tempo_total_ativo_segundos: float,
     acuracia_da_decisao_preditiva: float | None = None,
+    recall_de_desligamento: float | None = None,
+    numero_de_desligamentos_antecipados: int = 0,
+    custo_da_espera_por_segundo: float = CUSTO_DA_ESPERA_POR_SEGUNDO,
 ) -> ResultadoDaRodada:
     numero_de_cold_starts = sum(1 for evento in eventos if evento.houve_cold_start)
     tempo_total_de_espera = sum(evento.latencia_cold_start_segundos for evento in eventos)
     latencias = [evento.latencia_cold_start_segundos for evento in eventos if evento.houve_cold_start]
     custo_do_banco_ligado = tempo_total_ativo_segundos * CUSTO_POR_SEGUNDO_ATIVO
-    custo_da_espera = tempo_total_de_espera * CUSTO_DA_ESPERA_POR_SEGUNDO
+    custo_da_espera = tempo_total_de_espera * custo_da_espera_por_segundo
     custo_total = custo_do_banco_ligado + custo_da_espera
     numero_de_requisicoes = len(eventos)
 
@@ -152,6 +160,8 @@ def _construir_resultado(
         tempo_total_ativo_segundos=tempo_total_ativo_segundos,
         tempo_total_de_espera_segundos=tempo_total_de_espera,
         acuracia_da_decisao_preditiva=acuracia_da_decisao_preditiva,
+        recall_de_desligamento=recall_de_desligamento,
+        numero_de_desligamentos_antecipados=numero_de_desligamentos_antecipados,
         latencia_maxima_segundos=max(latencias) if latencias else 0.0,
         latencia_media_segundos=(tempo_total_de_espera / numero_de_requisicoes) if numero_de_requisicoes > 0 else 0.0,
         latencia_p50_segundos=metricas["latencia_p50_segundos"],
@@ -441,21 +451,18 @@ def executar_desligamento_ativo(
     funcao_de_previsao: Callable[[list[float], float], float | None],
     margem_de_conservadorismo: float = 0.0,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
+    custo_da_espera_por_segundo: float = CUSTO_DA_ESPERA_POR_SEGUNDO,
 ) -> ResultadoDaRodada:
     """E4b: preditor estima gap longo e desliga o banco antes do timeout.
 
     O limiar de decisao e `S + tau` (tempo_limite_de_suspensao +
     margem_de_conservadorismo), conforme o pre-projeto: desliga so quando o
     gap previsto supera o timeout passivo por uma margem de seguranca.
-    acuracia_da_decisao_preditiva aqui e a PRECISAO DAS DECISOES DE DESLIGAMENTO --
-    dos casos em que o sistema decidiu desligar antecipadamente, qual fracao
-    tinha gap_real >= S (ou seja, o desligamento nao causou um cold start que
-    o timeout passivo teria evitado). Isso e deliberadamente diferente de
-    "a previsao bateu com a chegada real dentro de 30%": a metrica
-    operacional relevante aqui e assimetrica (um falso positivo de
-    desligamento custa um cold start evitavel; nao desligar quando poderia so
-    perde uma economia), entao so avalia as decisoes que de fato acionaram o
-    desligamento.
+    acuracia_da_decisao_preditiva (precisao) = decisoes_corretas / decisoes_totais:
+    dos casos em que o sistema decidiu desligar, qual fracao tinha gap_real >= S.
+    recall_de_desligamento = decisoes_corretas / oportunidades_reais:
+    das vezes que gap_real >= S aconteceu, qual fracao o sistema identificou
+    e agiu. Metrica secundaria do pre-projeto (secao 2).
     """
     eventos = []
     ativo_ate = -1e18
@@ -463,6 +470,7 @@ def executar_desligamento_ativo(
     historico_de_chegadas: list[float] = []
     decisoes_de_desligamento_corretas = 0
     decisoes_de_desligamento_totais = 0
+    oportunidades_reais_de_desligamento = 0
     for indice, instante in enumerate(chegadas):
         if instante <= ativo_ate:
             evento = EventoDeRequisicao(
@@ -484,10 +492,12 @@ def executar_desligamento_ativo(
         historico_de_chegadas.append(instante)
         proxima_chegada_prevista = funcao_de_previsao(historico_de_chegadas, instante)
         if proxima_chegada_prevista is not None and indice >= REQUISICOES_DE_BURN_IN:
-            intervalo_previsto = proxima_chegada_prevista - instante
-            if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
-                if indice + 1 < len(chegadas):
-                    gap_real = chegadas[indice + 1] - instante
+            if indice + 1 < len(chegadas):
+                gap_real = chegadas[indice + 1] - instante
+                if gap_real >= tempo_limite_de_suspensao:
+                    oportunidades_reais_de_desligamento += 1
+                intervalo_previsto = proxima_chegada_prevista - instante
+                if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
                     decisoes_de_desligamento_totais += 1
                     if gap_real >= tempo_limite_de_suspensao:
                         decisoes_de_desligamento_corretas += 1
@@ -496,11 +506,22 @@ def executar_desligamento_ativo(
                         janelas[-1] = (instante, desligamento_antecipado)
                         ativo_ate = desligamento_antecipado
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = (
+    precisao = (
         decisoes_de_desligamento_corretas / decisoes_de_desligamento_totais
         if decisoes_de_desligamento_totais > 0 else None
     )
-    return _construir_resultado(eventos, tempo_total_ativo, acuracia)
+    recall = (
+        decisoes_de_desligamento_corretas / oportunidades_reais_de_desligamento
+        if oportunidades_reais_de_desligamento > 0 else None
+    )
+    return _construir_resultado(
+        eventos,
+        tempo_total_ativo,
+        acuracia_da_decisao_preditiva=precisao,
+        recall_de_desligamento=recall,
+        numero_de_desligamentos_antecipados=decisoes_de_desligamento_totais,
+        custo_da_espera_por_segundo=custo_da_espera_por_segundo,
+    )
 
 
 def executar_bidirecional(
@@ -511,6 +532,7 @@ def executar_bidirecional(
     antecedencia_do_pre_aquecimento: float = 0.8,
     margem_de_conservadorismo: float = 0.0,
     cenario: CenarioDeColdStart = CenarioDeColdStart.MODERADO,
+    custo_da_espera_por_segundo: float = CUSTO_DA_ESPERA_POR_SEGUNDO,
 ) -> ResultadoDaRodada:
     """E4c: combina pre-aquecimento adaptativo (E4a) com desligamento ativo (E4b).
 
@@ -522,9 +544,9 @@ def executar_bidirecional(
     nao estiver coberto; ver docstring de executar_pre_aquecimento_adaptativo
     para o cenario de acumulo sem limite que isso evita).
 
-    O limiar de desligamento e `S + tau`, e acuracia_da_decisao_preditiva e a precisao
-    das decisoes de desligamento, exatamente como em executar_desligamento_ativo
-    (ver docstring de la para a justificativa).
+    acuracia_da_decisao_preditiva (precisao) e recall_de_desligamento sao
+    calculados da mesma forma que em executar_desligamento_ativo (ver docstring
+    de la): precisao = corretas/totais, recall = corretas/oportunidades_reais.
     """
     eventos = []
     ativo_ate = -1e18
@@ -533,6 +555,7 @@ def executar_bidirecional(
     historico_de_chegadas: list[float] = []
     decisoes_de_desligamento_corretas = 0
     decisoes_de_desligamento_totais = 0
+    oportunidades_reais_de_desligamento = 0
     for indice, instante in enumerate(chegadas):
         janelas_de_pre_aquecimento = [
             (s, e) for s, e in janelas_de_pre_aquecimento if e >= instante
@@ -565,10 +588,12 @@ def executar_bidirecional(
         # comporta como E2 puro, conforme o pre-projeto (nao como E4a: as
         # duas metades do bidirecional ficam suspensas juntas).
         if proxima_chegada_prevista is not None and indice >= REQUISICOES_DE_BURN_IN:
-            intervalo_previsto = proxima_chegada_prevista - instante
-            if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
-                if indice + 1 < len(chegadas):
-                    gap_real = chegadas[indice + 1] - instante
+            if indice + 1 < len(chegadas):
+                gap_real = chegadas[indice + 1] - instante
+                if gap_real >= tempo_limite_de_suspensao:
+                    oportunidades_reais_de_desligamento += 1
+                intervalo_previsto = proxima_chegada_prevista - instante
+                if intervalo_previsto > tempo_limite_de_suspensao + margem_de_conservadorismo:
                     decisoes_de_desligamento_totais += 1
                     if gap_real >= tempo_limite_de_suspensao:
                         decisoes_de_desligamento_corretas += 1
@@ -588,11 +613,22 @@ def executar_bidirecional(
                 janelas.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
                 janelas_de_pre_aquecimento.append((inicio_do_pre_aquecimento, fim_do_pre_aquecimento))
     tempo_total_ativo = _mesclar_janelas_de_atividade(janelas)
-    acuracia = (
+    precisao = (
         decisoes_de_desligamento_corretas / decisoes_de_desligamento_totais
         if decisoes_de_desligamento_totais > 0 else None
     )
-    return _construir_resultado(eventos, tempo_total_ativo, acuracia)
+    recall = (
+        decisoes_de_desligamento_corretas / oportunidades_reais_de_desligamento
+        if oportunidades_reais_de_desligamento > 0 else None
+    )
+    return _construir_resultado(
+        eventos,
+        tempo_total_ativo,
+        acuracia_da_decisao_preditiva=precisao,
+        recall_de_desligamento=recall,
+        numero_de_desligamentos_antecipados=decisoes_de_desligamento_totais,
+        custo_da_espera_por_segundo=custo_da_espera_por_segundo,
+    )
 
 
 def executar_sinal_explicito(
