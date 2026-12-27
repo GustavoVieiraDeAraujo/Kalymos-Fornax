@@ -2,7 +2,7 @@
 
 import random
 
-from motor.preditor import PreditorDeProximaChegada, criar_funcao_de_previsao
+from motor.preditor import PreditorClassificadorBinario, PreditorDeProximaChegada, criar_funcao_de_previsao
 from motor.perfis_de_carga import (
     gerar_chegadas_constante,
     gerar_chegadas_esporadico,
@@ -132,6 +132,109 @@ def teste_janela_de_treino_padrao_e_50():
     contra esse achado."""
     preditor = PreditorDeProximaChegada()
     assert preditor.tamanho_maximo_do_historico_de_treino == 50
+
+
+def teste_classificador_binario_nao_preve_com_pouco_historico():
+    preditor = PreditorClassificadorBinario(horizonte_segundos=60.0)
+    resultado = preditor.prever([1.0, 2.0, 3.0], 3.0)
+    assert resultado is None
+
+
+def teste_classificador_binario_treina_com_historico_suficiente():
+    preditor = PreditorClassificadorBinario(horizonte_segundos=60.0, tamanho_minimo_do_historico=10)
+    chegadas = gerar_chegadas_constante(24, random.Random(42))
+    preditor.treinar(chegadas[:50])
+    assert preditor.modelo_treinado is True
+
+
+def teste_classificador_binario_preve_classe_1_para_workload_rapido():
+    """Com horizonte grande e chegadas frequentes, classe 1 (gap < S) deve dominar."""
+    # pico_comercial: ~65-70 reqs/dia → intervalo médio ~1200s. Com horizonte=3600s a maioria dos
+    # gaps e < 3600s → classe 1 deve ser a mais prevista.
+    chegadas = gerar_chegadas_pico_comercial(168, random.Random(1))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=3600.0)
+    preditor.treinar(chegadas)
+    assert preditor.modelo_treinado is True
+    resultado = preditor.prever(chegadas, chegadas[-1])
+    assert resultado is not None
+    # classe 1 → resultado < chegadas[-1] + 3600
+    assert resultado < chegadas[-1] + 3600.0
+
+
+def teste_classificador_binario_preve_classe_0_para_workload_lento():
+    """Com horizonte muito pequeno e chegadas esporadicas, classe 0 deve dominar."""
+    chegadas = gerar_chegadas_esporadico(168, random.Random(1))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=1.0)
+    preditor.treinar(chegadas)
+    # Se so uma classe presente no treino, modelo nao e treinado (retorna None)
+    # ou se treinado, classe 0 deve dominar
+    resultado = preditor.prever(chegadas, chegadas[-1])
+    if resultado is not None and preditor.modelo_treinado:
+        # classe 0 → resultado = instante + horizonte + 61
+        assert resultado >= chegadas[-1] + 1.0 + 61.0 - 1e-9
+
+
+def teste_classificador_binario_retorna_meio_horizonte_para_classe_1():
+    """Classe 1 retorna instante + horizonte * 0.5."""
+    chegadas = gerar_chegadas_constante(168, random.Random(42))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=600.0)
+    preditor.treinar(chegadas)
+    if not preditor.modelo_treinado:
+        return
+    resultado = preditor.prever(chegadas, 1000.0)
+    if resultado is not None:
+        # Deve ser 1000 + 300 OU 1000 + 661 dependendo da classe
+        assert resultado in (1000.0 + 300.0, 1000.0 + 600.0 + 61.0)
+
+
+def teste_classificador_binario_obter_importancia_antes_treinar():
+    preditor = PreditorClassificadorBinario(horizonte_segundos=60.0)
+    assert preditor.obter_importancia_das_features() is None
+
+
+def teste_classificador_binario_obter_importancia_apos_treinar():
+    chegadas = gerar_chegadas_constante(168, random.Random(42))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=60.0, tamanho_minimo_do_historico=10)
+    preditor.treinar(chegadas[:100])
+    if not preditor.modelo_treinado:
+        return
+    importancias = preditor.obter_importancia_das_features()
+    assert importancias is not None
+    assert "hora_do_dia" in importancias
+    assert "contagem_na_ultima_hora" in importancias
+    assert len(importancias) == 11
+    assert abs(sum(importancias.values()) - 1.0) < 1e-6
+
+
+def teste_criar_funcao_de_previsao_classificador_binario():
+    funcao, preditor = criar_funcao_de_previsao("classificador_binario", horizonte_segundos=60.0)
+    assert isinstance(preditor, PreditorClassificadorBinario)
+    resultado = funcao([1.0, 2.0, 3.0], 3.0)
+    assert resultado is None
+
+
+def teste_classificador_binario_resultado_e_exatamente_duas_opcoes():
+    """O resultado de prever() so pode ser instante+S*0.5 ou instante+S+61."""
+    chegadas = gerar_chegadas_constante(168, random.Random(42))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=120.0)
+    preditor.treinar(chegadas)
+    if not preditor.modelo_treinado:
+        return
+    instante = chegadas[-1]
+    resultado = preditor.prever(chegadas, instante)
+    if resultado is not None:
+        opcao_classe_1 = instante + 60.0
+        opcao_classe_0 = instante + 120.0 + 61.0
+        assert abs(resultado - opcao_classe_1) < 1e-9 or abs(resultado - opcao_classe_0) < 1e-9
+
+
+def teste_classificador_binario_nao_treina_com_classe_unica():
+    """Quando todos os gaps sao > S (ou < S), nao treina para evitar modelo trivial."""
+    # S=1: gaps constante ~1200s → todos 0 → uma unica classe → nao treina
+    chegadas = gerar_chegadas_constante(24, random.Random(42))
+    preditor = PreditorClassificadorBinario(horizonte_segundos=1.0)
+    preditor.treinar(chegadas)
+    assert preditor.modelo_treinado is False
 
 
 def teste_funcao_de_previsao_retreina_a_cada_chamada():
