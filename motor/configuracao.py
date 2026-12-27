@@ -13,6 +13,12 @@ class ConfiguracaoDaGrade:
     margens_de_conservadorismo: list[float] = field(default_factory=lambda: [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
     cenarios_de_cold_start: list[str] = field(default_factory=lambda: ["leve", "moderado", "severo"])
     modelos_preditivos: list[str] = field(default_factory=lambda: ["random_forest", "media_movel", "regressao_linear"])
+    # Penalidade de custo por segundo de espera causado por cold start.
+    # Analise de sensibilidade do modelo de custo (pre-projeto, Estagio A):
+    # rodar com valores distintos (10.0, 20.0, 40.0) permite quantificar como
+    # a escolha dessa constante afeta a comparacao relativa entre estrategias.
+    # 20.0 e o valor de referencia (reflete GPU ociosa durante cold start).
+    penalidade_de_cold_start: float = 20.0
 
 
 @dataclass
@@ -63,6 +69,8 @@ def carregar_configuracao(caminho: Path) -> ConfiguracaoGeral:
             grade.cenarios_de_cold_start = dados_grade["cenarios_de_cold_start"]
         if "modelos_preditivos" in dados_grade:
             grade.modelos_preditivos = dados_grade["modelos_preditivos"]
+        if "penalidade_de_cold_start" in dados_grade:
+            grade.penalidade_de_cold_start = float(dados_grade["penalidade_de_cold_start"])
     neon = ConfiguracaoDoNeon()
     if "neon" in dados:
         dados_neon = dados["neon"]
