@@ -62,6 +62,12 @@ class ConfiguracaoDaRodada:
     identificador_do_trace: str | None = None
     cenario_de_cold_start: CenarioDeColdStart = CenarioDeColdStart.MODERADO
     modelo_preditivo: ModeloPreditivo = ModeloPreditivo.RANDOM_FOREST
+    # Penalidade de custo por segundo de espera causado por cold start.
+    # Parametro da analise de sensibilidade do modelo de custo (pre-projeto
+    # secao 7, Estagio A): testado em 10, 20 e 40 unidades/s para quantificar
+    # como a escolha desse valor afeta a comparacao relativa entre estrategias.
+    # 20.0 e o valor de referencia (reflete GPU ociosa durante cold start).
+    penalidade_de_cold_start: float = 20.0
 
 
 @dataclass
@@ -88,6 +94,18 @@ class ResultadoDaRodada:
     # previsoes de gap com erro relativo abaixo de 30% -- uma nocao de
     # acuracia diferente, ja que nao ha decisao de desligamento para medir.
     acuracia_da_decisao_preditiva: float | None = None
+    # Recall das decisoes de desligamento (E4b/E4c): dos gaps reais >= S que
+    # ocorreram apos o burn-in, qual fracao o sistema identificou e atuou
+    # (desligou antecipadamente). Metrica secundaria do pre-projeto (secao 2):
+    # "O recall de desligamento e reportado como metrica secundaria para
+    # caracterizar o trade-off entre conservadorismo e economia." None para
+    # estrategias que nao fazem desligamento ativo (E1/E2/E3/HIST/E4a/E5).
+    recall_de_desligamento: float | None = None
+    # Quantas vezes E4b/E4c decidiram desligar antecipadamente (pos burn-in).
+    # Distinto de numero_de_cold_starts: um desligamento antecipado correto
+    # NAO gera cold start (o banco e re-aquecido a tempo); so os incorretos
+    # (gap_real < S) geram cold starts evitaveis. Permite decompor o custo.
+    numero_de_desligamentos_antecipados: int = 0
     # {nome_da_feature: importancia}, preenchido depois de executar_* em
     # executor.py (quando o modelo_preditivo e random_forest) via
     # PreditorDeProximaChegada.obter_importancia_das_features() -- pre-projeto
