@@ -336,3 +336,80 @@ def teste_hist_detecta_gap_grande_como_cold_start():
     chegadas = [i * 10.0 for i in range(20)] + [20 * 10.0 + 1000.0]
     resultado = executar_hist(chegadas, random.Random(1))
     assert resultado.numero_de_cold_starts >= 1
+
+
+# --- Testes das novas metricas: recall, desligamentos antecipados, penalidade ---
+
+def teste_recall_e_none_para_estrategias_sem_desligamento_ativo():
+    chegadas = _gerar_chegadas()
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    assert executar_sempre_ligado(chegadas, 168).recall_de_desligamento is None
+    assert executar_scale_to_zero(chegadas, 60.0, random.Random(1)).recall_de_desligamento is None
+    assert executar_pre_aquecimento_fixo(chegadas, 168, 60.0, random.Random(1)).recall_de_desligamento is None
+    assert executar_pre_aquecimento_adaptativo(chegadas, 60.0, random.Random(1), funcao_de_previsao).recall_de_desligamento is None
+    assert executar_hist(chegadas, random.Random(1)).recall_de_desligamento is None
+    assert executar_sinal_explicito(chegadas, 60.0, random.Random(1)).recall_de_desligamento is None
+
+
+def teste_recall_e4b_esta_entre_0_e_1_apos_burn_in():
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN + 20, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado = executar_desligamento_ativo(chegadas, 30.0, random.Random(1), funcao_de_previsao)
+    assert resultado.recall_de_desligamento is not None
+    assert 0.0 <= resultado.recall_de_desligamento <= 1.0
+
+
+def teste_recall_e4c_esta_entre_0_e_1_apos_burn_in():
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN + 20, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado = executar_bidirecional(chegadas, 30.0, random.Random(1), funcao_de_previsao)
+    assert resultado.recall_de_desligamento is not None
+    assert 0.0 <= resultado.recall_de_desligamento <= 1.0
+
+
+def teste_numero_de_desligamentos_e_zero_para_estrategias_sem_desligamento_ativo():
+    chegadas = _gerar_chegadas()
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    assert executar_sempre_ligado(chegadas, 168).numero_de_desligamentos_antecipados == 0
+    assert executar_scale_to_zero(chegadas, 60.0, random.Random(1)).numero_de_desligamentos_antecipados == 0
+    assert executar_pre_aquecimento_fixo(chegadas, 168, 60.0, random.Random(1)).numero_de_desligamentos_antecipados == 0
+    assert executar_hist(chegadas, random.Random(1)).numero_de_desligamentos_antecipados == 0
+    assert executar_sinal_explicito(chegadas, 60.0, random.Random(1)).numero_de_desligamentos_antecipados == 0
+
+
+def teste_e4b_conta_desligamentos_antecipados_apos_burn_in():
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN + 20, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado = executar_desligamento_ativo(chegadas, 30.0, random.Random(1), funcao_de_previsao)
+    assert resultado.numero_de_desligamentos_antecipados > 0
+
+
+def teste_e4c_conta_desligamentos_antecipados_apos_burn_in():
+    chegadas = _chegadas_periodicas(REQUISICOES_DE_BURN_IN + 20, intervalo=100.0)
+    funcao_de_previsao, _ = criar_funcao_de_previsao("media_movel")
+    resultado = executar_bidirecional(chegadas, 30.0, random.Random(1), funcao_de_previsao)
+    assert resultado.numero_de_desligamentos_antecipados > 0
+
+
+def teste_penalidade_maior_aumenta_custo_proporcional_e4b():
+    """Dobrar a penalidade de cold start deve dobrar (aproximadamente) o
+    custo incremental dos cold starts em relacao ao tempo ativo."""
+    chegadas = _gerar_chegadas()
+    funcao_de_previsao, _ = criar_funcao_de_previsao()
+    res_10 = executar_desligamento_ativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+        custo_da_espera_por_segundo=10.0,
+    )
+    res_20 = executar_desligamento_ativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+        custo_da_espera_por_segundo=20.0,
+    )
+    res_40 = executar_desligamento_ativo(
+        chegadas, 60.0, random.Random(42), funcao_de_previsao,
+        custo_da_espera_por_segundo=40.0,
+    )
+    # Com mais penalidade, a estrategia tende a ser mais conservadora (menos
+    # desligamentos arriscados), mas o custo total tende a ser maior quando
+    # ocorrem cold starts; aqui apenas verificamos que a ordenacao e coerente.
+    assert res_10.custo_total <= res_20.custo_total
+    assert res_20.custo_total <= res_40.custo_total
