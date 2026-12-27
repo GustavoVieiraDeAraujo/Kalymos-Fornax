@@ -13,8 +13,8 @@ from motor.modelos import (
 )
 
 
-def teste_estrategia_possui_sete_valores():
-    assert len(Estrategia) == 7
+def teste_estrategia_possui_oito_valores():
+    assert len(Estrategia) == 8
 
 
 def teste_perfil_de_carga_possui_seis_valores():
@@ -29,8 +29,8 @@ def teste_cenario_de_cold_start_possui_tres_valores():
     assert len(CenarioDeColdStart) == 3
 
 
-def teste_modelo_preditivo_possui_tres_valores():
-    assert len(ModeloPreditivo) == 3
+def teste_modelo_preditivo_possui_quatro_valores():
+    assert len(ModeloPreditivo) == 4
 
 
 def teste_faixas_de_cold_start_coerentes():
