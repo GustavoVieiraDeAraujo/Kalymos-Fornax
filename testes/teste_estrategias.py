@@ -173,8 +173,13 @@ def teste_e4a_preditor_perfeito_tem_tempo_ativo_apenas_ligeiramente_maior():
     """Com um preditor perfeito (sempre acerta a proxima chegada exata), o
     pre-aquecimento deve custar so a antecedencia extra por evento coberto,
     nao dobrar o tempo ativo -- confirma que a correcao do teste anterior nao
-    suprime o pre-aquecimento legitimo quando a previsao e boa."""
-    chegadas = [0.0, 500.0, 1000.0, 1500.0, 2000.0]
+    suprime o pre-aquecimento legitimo quando a previsao e boa.
+
+    A trace precisa ter mais de REQUISICOES_DE_BURN_IN (30) chegadas para que
+    o preditor passe o periodo de aquecimento e comece a tomar decisoes. Antes
+    usava 5 chegadas, o que fazia E4a se comportar identicamente a E2 (burn-in
+    nunca terminava), tornando a assertiva falsa."""
+    chegadas = [float(i * 500) for i in range(40)]  # 40 chegadas, gap=500s, timeout=120s
 
     def preditor_perfeito(historico, instante_atual):
         indice = historico.index(instante_atual)
