@@ -4,7 +4,8 @@ grade:
   tempos_limite_de_suspensao: [10.0, 30.0, 60.0, 120.0, 300.0, 600.0]
   margens_de_conservadorismo: [0.0, 5.0, 15.0, 30.0, 60.0]
   cenarios_de_cold_start: ["leve", "moderado", "severo"]
-  modelos_preditivos: ["random_forest", "media_movel", "regressao_linear"]
+  modelos_preditivos: ["random_forest", "media_movel", "regressao_linear", "classificador_binario"]
+  penalidade_de_cold_start: 20.0
 
 neon:
   host: "127.0.0.1"
