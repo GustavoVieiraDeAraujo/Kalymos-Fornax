@@ -34,6 +34,7 @@ class ModeloPreditivo(Enum):
     RANDOM_FOREST = "random_forest"
     MEDIA_MOVEL = "media_movel"
     REGRESSAO_LINEAR = "regressao_linear"
+    CLASSIFICADOR_BINARIO = "classificador_binario"
 
 
 class EstadoDaRodada(Enum):
