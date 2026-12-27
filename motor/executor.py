@@ -129,7 +129,7 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
     um UPDATE extra por rodada.
     """
     inicio = datetime.now().isoformat()
-    rodada_id, configuracao_dict, caminho_do_trace = argumentos
+    rodada_id, configuracao_dict, caminho_do_trace, penalidade_de_cold_start = argumentos
     try:
         configuracao = ConfiguracaoDaRodada(
             semente=configuracao_dict["semente"],
@@ -141,6 +141,7 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
             identificador_do_trace=configuracao_dict.get("identificador_do_trace"),
             cenario_de_cold_start=CenarioDeColdStart(configuracao_dict.get("cenario_de_cold_start", "moderado")),
             modelo_preditivo=ModeloPreditivo(configuracao_dict.get("modelo_preditivo", "random_forest")),
+            penalidade_de_cold_start=penalidade_de_cold_start,
         )
         gerador = random.Random(configuracao.semente)
         chegadas = _gerar_chegadas_standalone(configuracao, gerador, caminho_do_trace)
@@ -205,9 +206,11 @@ def _executar_estrategia_standalone(
     chegadas: list[float],
     gerador: random.Random,
 ) -> ResultadoDaRodada:
+    from motor.estrategias import CUSTO_POR_SEGUNDO_ATIVO
     tempo_limite = configuracao.tempo_limite_de_suspensao_segundos
     cenario = configuracao.cenario_de_cold_start
     horas_simuladas = _horas_simuladas_efetivas(configuracao, chegadas)
+    custo_da_espera = configuracao.penalidade_de_cold_start * CUSTO_POR_SEGUNDO_ATIVO
     if configuracao.estrategia == Estrategia.E1:
         return executar_sempre_ligado(chegadas, horas_simuladas)
     if configuracao.estrategia == Estrategia.E2:
@@ -244,6 +247,7 @@ def _executar_estrategia_standalone(
         resultado = executar_desligamento_ativo(
             chegadas, tempo_limite, gerador, funcao_de_previsao,
             margem_de_conservadorismo=margem, cenario=cenario,
+            custo_da_espera_por_segundo=custo_da_espera,
         )
         _anexar_importancia_das_features(resultado, preditor)
         return resultado
@@ -251,6 +255,7 @@ def _executar_estrategia_standalone(
         resultado = executar_bidirecional(
             chegadas, tempo_limite, gerador, funcao_de_previsao, antecedencia,
             margem_de_conservadorismo=margem, cenario=cenario,
+            custo_da_espera_por_segundo=custo_da_espera,
         )
         _anexar_importancia_das_features(resultado, preditor)
         return resultado
@@ -500,6 +505,7 @@ class ExecutorDeExperimentos:
         self,
         numero_de_processos: int | None = None,
         idade_minima_para_recuperar_minutos: float = 30.0,
+        penalidade_de_cold_start: float = 20.0,
     ) -> dict[str, int]:
         """Executa todas as rodadas pendentes e com falha, usando multiprocessing.
 
@@ -520,7 +526,7 @@ class ExecutorDeExperimentos:
 
         caminho_trace = str(self.caminho_do_trace) if self.caminho_do_trace else None
         argumentos = [
-            (rodada["id"], dict(rodada), caminho_trace)
+            (rodada["id"], dict(rodada), caminho_trace, penalidade_de_cold_start)
             for rodada in todas_as_rodadas
         ]
 
