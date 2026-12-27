@@ -78,6 +78,8 @@ class BancoDeResultados:
                     latencia_maxima_segundos REAL NOT NULL,
                     percentual_de_cold_starts REAL NOT NULL,
                     acuracia_da_decisao_preditiva REAL,
+                    recall_de_desligamento REAL,
+                    numero_de_desligamentos_antecipados INTEGER NOT NULL DEFAULT 0,
                     latencia_p50_segundos REAL NOT NULL DEFAULT 0.0,
                     latencia_p90_segundos REAL NOT NULL DEFAULT 0.0,
                     latencia_p95_segundos REAL NOT NULL DEFAULT 0.0,
@@ -90,6 +92,9 @@ class BancoDeResultados:
                     eventos_json TEXT,
                     importancia_das_features TEXT
                 );
+
+                ALTER TABLE resultados ADD COLUMN IF NOT EXISTS recall_de_desligamento REAL;
+                ALTER TABLE resultados ADD COLUMN IF NOT EXISTS numero_de_desligamentos_antecipados INTEGER NOT NULL DEFAULT 0;
 
                 CREATE TABLE IF NOT EXISTS heartbeats (
                     id SERIAL PRIMARY KEY,
@@ -237,11 +242,12 @@ class BancoDeResultados:
                         numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
                         tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
                         percentual_de_cold_starts, acuracia_da_decisao_preditiva,
+                        recall_de_desligamento, numero_de_desligamentos_antecipados,
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
                         custo_normalizado_por_requisicao, eventos_json, importancia_das_features)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (
                         rodada_id,
                         resultado.custo_total,
@@ -255,6 +261,8 @@ class BancoDeResultados:
                         resultado.latencia_maxima_segundos,
                         resultado.percentual_de_cold_starts,
                         resultado.acuracia_da_decisao_preditiva,
+                        resultado.recall_de_desligamento,
+                        resultado.numero_de_desligamentos_antecipados,
                         resultado.latencia_p50_segundos,
                         resultado.latencia_p90_segundos,
                         resultado.latencia_p95_segundos,
@@ -306,6 +314,8 @@ class BancoDeResultados:
                 resultado.latencia_maxima_segundos,
                 resultado.percentual_de_cold_starts,
                 resultado.acuracia_da_decisao_preditiva,
+                resultado.recall_de_desligamento,
+                resultado.numero_de_desligamentos_antecipados,
                 resultado.latencia_p50_segundos,
                 resultado.latencia_p90_segundos,
                 resultado.latencia_p95_segundos,
@@ -333,6 +343,7 @@ class BancoDeResultados:
                         numero_de_cold_starts, numero_de_requisicoes, tempo_total_ativo_segundos,
                         tempo_total_de_espera_segundos, latencia_media_segundos, latencia_maxima_segundos,
                         percentual_de_cold_starts, acuracia_da_decisao_preditiva,
+                        recall_de_desligamento, numero_de_desligamentos_antecipados,
                         latencia_p50_segundos, latencia_p90_segundos, latencia_p95_segundos, latencia_p99_segundos,
                         numero_de_transicoes_frio_quente, tempo_medio_entre_cold_starts_segundos,
                         tempo_ate_primeiro_cold_start_segundos, maior_sequencia_sem_cold_start,
