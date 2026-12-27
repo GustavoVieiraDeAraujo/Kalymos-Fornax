@@ -66,8 +66,16 @@ def main() -> None:
     logger.info("Estado atual: %s", contagem)
 
     numero_de_processos = configuracao.numero_de_processos or None
-    logger.info("Iniciando execucao com %s processos...", numero_de_processos or "auto")
-    resumo = executor.executar_todas_as_pendentes(numero_de_processos=numero_de_processos)
+    penalidade = configuracao.grade.penalidade_de_cold_start
+    logger.info(
+        "Iniciando execucao com %s processos (penalidade_de_cold_start=%.1f)...",
+        numero_de_processos or "auto",
+        penalidade,
+    )
+    resumo = executor.executar_todas_as_pendentes(
+        numero_de_processos=numero_de_processos,
+        penalidade_de_cold_start=penalidade,
+    )
     logger.info(
         "Execucao finalizada: %d concluidas, %d falhas, de %d total",
         resumo["concluidas"],
