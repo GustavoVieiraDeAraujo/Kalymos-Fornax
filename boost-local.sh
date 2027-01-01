@@ -8,11 +8,18 @@ set -euo pipefail
 PORTA_TUNNEL=5555
 CONFIG="configuracao-local-boost.yaml"
 TUNNEL_PID=""
+EXECUTAR_PID=""
 
 VERDE="\033[32m"; VERMELHO="\033[31m"; AMARELO="\033[33m"; RESET="\033[0m"
 
 encerrar() {
   echo -e "\n${AMARELO}Encerrando...${RESET}"
+  # Sinaliza o pipeline para salvar o buffer antes de sair (SIGTERM -> handler Python)
+  if [[ -n "$EXECUTAR_PID" ]] && kill -0 "$EXECUTAR_PID" 2>/dev/null; then
+    echo "Aguardando pipeline salvar buffer pendente..."
+    kill -TERM "$EXECUTAR_PID" 2>/dev/null || true
+    wait "$EXECUTAR_PID" 2>/dev/null || true
+  fi
   if [[ -n "$TUNNEL_PID" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
     kill "$TUNNEL_PID"
     wait "$TUNNEL_PID" 2>/dev/null || true
@@ -59,4 +66,6 @@ done
 
 echo -e "Iniciando pipeline com 30 workers (Ryzen 7950X3D)...\n"
 export TCC_PG_SENHA="$PG_SENHA"
-python3 executar.py --config "$CONFIG"
+python3 executar.py --config "$CONFIG" &
+EXECUTAR_PID=$!
+wait "$EXECUTAR_PID"
