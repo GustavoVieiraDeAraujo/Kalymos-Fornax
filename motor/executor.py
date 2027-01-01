@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 import time
 import random
 import signal
@@ -620,53 +621,65 @@ class ExecutorDeExperimentos:
         # para cobrir qualquer trace sem matar runs legítimas longas.
         TIMEOUT_WORKER_TRAVADO = 10 * 60
 
+        pool = Pool(processes=numero_de_processos)
         try:
-            with Pool(processes=numero_de_processos) as pool:
-                _ts_ultimo_resultado = [time.monotonic()]
+            _ts_ultimo_resultado = [time.monotonic()]
 
-                # Watchdog: chama pool.terminate() quando _encerrar for setado
-                # (SIGTERM/SIGINT) OU quando nenhum resultado chegar por
-                # TIMEOUT_WORKER_TRAVADO segundos. Isso desbloqueia o
-                # imap_unordered mesmo que o loop principal esteja preso
-                # aguardando um worker que nunca responde.
-                def _watchdog():
-                    while not _encerrar.wait(timeout=30):
-                        sem_progresso = time.monotonic() - _ts_ultimo_resultado[0]
-                        if sem_progresso > TIMEOUT_WORKER_TRAVADO:
-                            logger.warning(
-                                "Sem resultado por %.0fs — worker travado, encerrando pool.",
-                                sem_progresso,
-                            )
-                            _encerrar.set()
-                            break
-                    pool.terminate()
+            # Watchdog: desbloqueia o imap_unordered quando _encerrar for setado
+            # (SIGTERM/SIGINT) OU quando nenhum resultado chegar por
+            # TIMEOUT_WORKER_TRAVADO segundos.
+            # Usa SIGKILL após 3s para garantir que os workers morram mesmo que
+            # tenham herdado um handler SIGTERM do pai (SIG_DFL já foi resetado
+            # nos workers, mas SIGKILL é incontornável).
+            def _watchdog():
+                while not _encerrar.wait(timeout=30):
+                    sem_progresso = time.monotonic() - _ts_ultimo_resultado[0]
+                    if sem_progresso > TIMEOUT_WORKER_TRAVADO:
+                        logger.warning(
+                            "Sem resultado por %.0fs — worker travado, encerrando pool.",
+                            sem_progresso,
+                        )
+                        _encerrar.set()
+                        break
+                # Pede terminação graciosa e aguarda 3s; qualquer sobrevivente leva SIGKILL.
+                pool.terminate()
+                time.sleep(3)
+                for w in pool._pool:
+                    if w.is_alive():
+                        try:
+                            os.kill(w.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
 
-                threading.Thread(target=_watchdog, daemon=True).start()
+            threading.Thread(target=_watchdog, daemon=True).start()
 
-                try:
-                    for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
-                        pool.imap_unordered(_executar_rodada_isolada, argumentos),
-                    ):
-                        _ts_ultimo_resultado[0] = time.monotonic()
-                        if resultado is not None:
-                            lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
-                        else:
-                            lote_de_falha.append((rodada_id, erro))
-                        if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
-                            descarregar_lotes()
-                        if self.callback_de_progresso:
-                            self.callback_de_progresso(indice + 1, total, rodada_id)
-                        if _encerrar.is_set():
-                            logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
-                            pool.terminate()
-                            break
-                except Exception as exc:
-                    # pool.terminate() (pelo watchdog ou pelo handler acima) causa
-                    # exceção no imap_unordered; só relança se não foi encerramento esperado.
-                    if not _encerrar.is_set():
-                        raise
-                    logger.debug("Exceção esperada após pool.terminate(): %s", exc)
+            try:
+                for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
+                    pool.imap_unordered(_executar_rodada_isolada, argumentos),
+                ):
+                    _ts_ultimo_resultado[0] = time.monotonic()
+                    if resultado is not None:
+                        lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
+                    else:
+                        lote_de_falha.append((rodada_id, erro))
+                    if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
+                        descarregar_lotes()
+                    if self.callback_de_progresso:
+                        self.callback_de_progresso(indice + 1, total, rodada_id)
+                    if _encerrar.is_set():
+                        logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
+                        pool.terminate()
+                        break
+            except Exception as exc:
+                # pool.terminate() (pelo watchdog ou pelo handler acima) causa
+                # exceção no imap_unordered; só relança se não foi encerramento esperado.
+                if not _encerrar.is_set():
+                    raise
+                logger.debug("Exceção esperada após pool.terminate(): %s", exc)
         finally:
+            # Não usar pool.join() aqui: pode bloquear nas threads internas do pool
+            # se os workers ainda estiverem vivos. pool.terminate() + SIGKILL no
+            # watchdog já garantem que os workers morreram.
             descarregar_lotes()
             signal.signal(signal.SIGTERM, _handler_anterior_term)
             signal.signal(signal.SIGINT,  _handler_anterior_int)
