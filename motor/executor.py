@@ -1,8 +1,11 @@
 """Orquestrador que executa rodadas de simulacao e persiste resultados."""
 
+import csv
 import json
 import random
+import signal
 import logging
+import threading
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -72,6 +75,38 @@ IDENTIFICADORES_DE_TRACE_MULTIUSUARIO = [
 # e tau (margem_de_conservadorismo, a margem de seguranca somada a S na
 # decisao de desligar em E4b/E4c).
 ANTECEDENCIA_DE_PRE_AQUECIMENTO_PADRAO_SEGUNDOS = 0.8
+
+# Cache do trace Alibaba PAI carregado uma vez no processo pai.
+# Workers herdam via fork/CoW sem reler o CSV por rodada (3 min → ~0s).
+_CACHE_TRACE: dict[str, list[float]] = {}
+
+
+def _precarregar_trace(caminho: str) -> None:
+    """Lê o CSV inteiro uma vez e indexa por identificador de usuário.
+
+    Chamado no processo pai antes de Pool(); workers herdam o dict via
+    copy-on-write, eliminando a leitura de 128 MB por rodada trace_real.
+    """
+    global _CACHE_TRACE
+    if _CACHE_TRACE:
+        return
+    logger.info("Pré-carregando trace Alibaba PAI em memória (uma vez)...")
+    cache: dict[str, list[float]] = {}
+    with open(caminho, newline="") as f:
+        for linha in csv.reader(f):
+            if len(linha) >= 5 and linha[4]:
+                try:
+                    cache.setdefault(linha[2], []).append(float(linha[4]))
+                except ValueError:
+                    pass
+    for v in cache.values():
+        v.sort()
+        if v:
+            t0 = v[0]
+            for i in range(len(v)):
+                v[i] -= t0
+    _CACHE_TRACE = cache
+    logger.info("Trace carregado: %d usuários distintos.", len(_CACHE_TRACE))
 
 
 def _serializar_eventos(resultado: ResultadoDaRodada) -> str:
@@ -169,12 +204,12 @@ def _gerar_chegadas_standalone(
     if configuracao.perfil_de_carga == PerfilDeCarga.RAJADA_PERIODICA:
         return gerar_chegadas_rajada_periodica(configuracao.horas_simuladas, gerador)
     if configuracao.perfil_de_carga == PerfilDeCarga.TRACE_REAL:
+        uid = configuracao.identificador_do_trace or ""
+        if uid in _CACHE_TRACE:
+            return _CACHE_TRACE[uid]
         if caminho_do_trace is None:
             raise ValueError("Caminho do trace nao configurado")
-        return carregar_trace_alibaba_pai(
-            Path(caminho_do_trace),
-            configuracao.identificador_do_trace or "",
-        )
+        return carregar_trace_alibaba_pai(Path(caminho_do_trace), uid)
     raise ValueError(f"Perfil desconhecido: {configuracao.perfil_de_carga}")
 
 
@@ -525,6 +560,12 @@ class ExecutorDeExperimentos:
             numero_de_processos = max(1, cpu_count() - 1)
 
         caminho_trace = str(self.caminho_do_trace) if self.caminho_do_trace else None
+
+        # Pré-carrega o CSV de trace uma vez no processo pai; workers herdam via CoW.
+        tem_trace_real = any(r["perfil_de_carga"] == "trace_real" for r in todas_as_rodadas)
+        if caminho_trace and tem_trace_real:
+            _precarregar_trace(caminho_trace)
+
         argumentos = [
             (rodada["id"], dict(rodada), caminho_trace, penalidade_de_cold_start)
             for rodada in todas_as_rodadas
@@ -557,19 +598,38 @@ class ExecutorDeExperimentos:
                 falhas += len(lote_de_falha)
                 lote_de_falha.clear()
 
-        with Pool(processes=numero_de_processos) as pool:
-            for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
-                pool.imap_unordered(_executar_rodada_isolada, argumentos),
-            ):
-                if resultado is not None:
-                    lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
-                else:
-                    lote_de_falha.append((rodada_id, erro))
-                if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
-                    descarregar_lotes()
-                if self.callback_de_progresso:
-                    self.callback_de_progresso(indice + 1, total, rodada_id)
-        descarregar_lotes()
+        # SIGTERM/SIGINT: sinaliza parada graciosa para descarregar o buffer antes de sair.
+        _encerrar = threading.Event()
+        _handler_anterior_term = signal.getsignal(signal.SIGTERM)
+        _handler_anterior_int  = signal.getsignal(signal.SIGINT)
+
+        def _handler_encerramento(*_):
+            _encerrar.set()
+
+        signal.signal(signal.SIGTERM, _handler_encerramento)
+        signal.signal(signal.SIGINT,  _handler_encerramento)
+
+        try:
+            with Pool(processes=numero_de_processos) as pool:
+                for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
+                    pool.imap_unordered(_executar_rodada_isolada, argumentos),
+                ):
+                    if resultado is not None:
+                        lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
+                    else:
+                        lote_de_falha.append((rodada_id, erro))
+                    if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
+                        descarregar_lotes()
+                    if self.callback_de_progresso:
+                        self.callback_de_progresso(indice + 1, total, rodada_id)
+                    if _encerrar.is_set():
+                        logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
+                        pool.terminate()
+                        break
+        finally:
+            descarregar_lotes()
+            signal.signal(signal.SIGTERM, _handler_anterior_term)
+            signal.signal(signal.SIGINT,  _handler_anterior_int)
         banco_de_escrita.fechar()
 
         self.banco = BancoDeResultados(**parametros)
