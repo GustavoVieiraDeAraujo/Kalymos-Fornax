@@ -85,8 +85,12 @@ def _handle(cliente_sock):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-    fd_in  = proc.stdin.fileno()
-    fd_out = proc.stdout.fileno()
+    # dup() garante FDs estáveis: quando o SO reutiliza o FD original para um
+    # novo Popen(), o os.close() do thread antigo não fecha o stdin errado.
+    fd_in  = os.dup(proc.stdin.fileno())
+    fd_out = os.dup(proc.stdout.fileno())
+    proc.stdin.close()   # libera o FD original; fd_in ainda mantém o pipe aberto
+    proc.stdout.close()  # idem
     t1 = threading.Thread(target=_pipe_sock_to_pipe, args=(cliente_sock, fd_in),  daemon=True)
     t2 = threading.Thread(target=_pipe_pipe_to_sock, args=(fd_out, cliente_sock), daemon=True)
     t1.start(); t2.start()
