@@ -2,6 +2,7 @@
 
 import csv
 import json
+import time
 import random
 import signal
 import logging
@@ -609,23 +610,57 @@ class ExecutorDeExperimentos:
         signal.signal(signal.SIGTERM, _handler_encerramento)
         signal.signal(signal.SIGINT,  _handler_encerramento)
 
+        # Timeout (segundos) sem nenhum resultado antes de considerar o pool travado.
+        # Workers de trace_real levam ~2-3min cada; 10min é conservador o suficiente
+        # para cobrir qualquer trace sem matar runs legítimas longas.
+        TIMEOUT_WORKER_TRAVADO = 10 * 60
+
         try:
             with Pool(processes=numero_de_processos) as pool:
-                for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
-                    pool.imap_unordered(_executar_rodada_isolada, argumentos),
-                ):
-                    if resultado is not None:
-                        lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
-                    else:
-                        lote_de_falha.append((rodada_id, erro))
-                    if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
-                        descarregar_lotes()
-                    if self.callback_de_progresso:
-                        self.callback_de_progresso(indice + 1, total, rodada_id)
-                    if _encerrar.is_set():
-                        logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
-                        pool.terminate()
-                        break
+                _ts_ultimo_resultado = [time.monotonic()]
+
+                # Watchdog: chama pool.terminate() quando _encerrar for setado
+                # (SIGTERM/SIGINT) OU quando nenhum resultado chegar por
+                # TIMEOUT_WORKER_TRAVADO segundos. Isso desbloqueia o
+                # imap_unordered mesmo que o loop principal esteja preso
+                # aguardando um worker que nunca responde.
+                def _watchdog():
+                    while not _encerrar.wait(timeout=30):
+                        sem_progresso = time.monotonic() - _ts_ultimo_resultado[0]
+                        if sem_progresso > TIMEOUT_WORKER_TRAVADO:
+                            logger.warning(
+                                "Sem resultado por %.0fs — worker travado, encerrando pool.",
+                                sem_progresso,
+                            )
+                            _encerrar.set()
+                            break
+                    pool.terminate()
+
+                threading.Thread(target=_watchdog, daemon=True).start()
+
+                try:
+                    for indice, (rodada_id, resultado, eventos_json, erro, inicio) in enumerate(
+                        pool.imap_unordered(_executar_rodada_isolada, argumentos),
+                    ):
+                        _ts_ultimo_resultado[0] = time.monotonic()
+                        if resultado is not None:
+                            lote_de_sucesso.append((rodada_id, resultado, eventos_json, inicio))
+                        else:
+                            lote_de_falha.append((rodada_id, erro))
+                        if len(lote_de_sucesso) + len(lote_de_falha) >= TAMANHO_DO_LOTE_DE_ESCRITA:
+                            descarregar_lotes()
+                        if self.callback_de_progresso:
+                            self.callback_de_progresso(indice + 1, total, rodada_id)
+                        if _encerrar.is_set():
+                            logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
+                            pool.terminate()
+                            break
+                except Exception as exc:
+                    # pool.terminate() (pelo watchdog ou pelo handler acima) causa
+                    # exceção no imap_unordered; só relança se não foi encerramento esperado.
+                    if not _encerrar.is_set():
+                        raise
+                    logger.debug("Exceção esperada após pool.terminate(): %s", exc)
         finally:
             descarregar_lotes()
             signal.signal(signal.SIGTERM, _handler_anterior_term)
