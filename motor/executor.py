@@ -164,6 +164,11 @@ def _executar_rodada_isolada(argumentos: tuple) -> tuple[int, ResultadoDaRodada 
     executar_rodada gravava isso). Repassar daqui pro lote de escrita evita
     um UPDATE extra por rodada.
     """
+    # Workers herdam o handler SIGTERM do pai (que seta _encerrar na cópia local
+    # do worker). Sem reset, pool.terminate() envia SIGTERM mas os workers não
+    # terminam — apenas setam um Event inútil — e pool.join() bloqueia para sempre.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     inicio = datetime.now().isoformat()
     rodada_id, configuracao_dict, caminho_do_trace, penalidade_de_cold_start = argumentos
     try:
