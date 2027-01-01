@@ -33,15 +33,30 @@ class BancoDeResultados:
             "banco": banco,
             "usuario": usuario,
         }
-        self.conexao = psycopg2.connect(
+        self.conexao = self._conectar(host, porta, banco, usuario)
+        self._criar_tabelas()
+
+    def _conectar(self, host: str, porta: int, banco: str, usuario: str):
+        return psycopg2.connect(
             host=host,
             port=porta,
             dbname=banco,
             user=usuario,
             password=os.environ.get("TCC_PG_SENHA", ""),
             cursor_factory=psycopg2.extras.RealDictCursor,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=5,
         )
-        self._criar_tabelas()
+
+    def _reconectar(self) -> None:
+        p = self.parametros_de_conexao
+        try:
+            self.conexao.close()
+        except Exception:
+            pass
+        self.conexao = self._conectar(p["host"], p["porta"], p["banco"], p["usuario"])
 
     def _criar_tabelas(self) -> None:
         with self.conexao.cursor() as cursor:
@@ -334,7 +349,7 @@ class BancoDeResultados:
             (rodada_id, inicio, EstadoDaRodada.CONCLUIDA.value, agora)
             for rodada_id, _, _, inicio in triplas
         ]
-        try:
+        def _executar() -> None:
             with self.conexao.cursor() as cursor:
                 psycopg2.extras.execute_values(
                     cursor,
@@ -362,9 +377,13 @@ class BancoDeResultados:
                     page_size=1000,
                 )
             self.conexao.commit()
-        except Exception:
-            self.conexao.rollback()
-            raise
+
+        try:
+            _executar()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            # Reconecta e tenta uma segunda vez; se falhar de novo, propaga.
+            self._reconectar()
+            _executar()
 
     def marcar_como_falha(self, rodada_id: int, mensagem_de_erro: str = "") -> None:
         try:
