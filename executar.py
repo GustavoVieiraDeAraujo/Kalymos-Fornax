@@ -1,5 +1,6 @@
 """Ponto de entrada para executar a grade experimental completa."""
 
+import argparse
 import logging
 from pathlib import Path
 
@@ -14,7 +15,10 @@ from motor.configuracao import carregar_configuracao
 
 
 def main() -> None:
-    configuracao = carregar_configuracao(Path("configuracao.yaml"))
+    parser = argparse.ArgumentParser(description="Executa a grade experimental do TCC.")
+    parser.add_argument("--config", default="configuracao.yaml", help="Caminho para o arquivo de configuracao YAML")
+    args = parser.parse_args()
+    configuracao = carregar_configuracao(Path(args.config))
     logging.basicConfig(
         level=getattr(logging, configuracao.nivel_de_log),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
