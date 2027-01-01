@@ -589,6 +589,14 @@ class ExecutorDeExperimentos:
 
         banco_de_escrita = BancoDeResultados(**parametros)
 
+        def _fechar_banco_herdado():
+            """Fechado nos workers logo após fork para evitar que psycopg2/libpq
+            corrompa a conexão do pai quando o worker é SIGKILL'd."""
+            try:
+                banco_de_escrita.fechar()
+            except Exception:
+                pass
+
         def descarregar_lotes() -> None:
             nonlocal concluidas, falhas
             if lote_de_sucesso:
@@ -622,7 +630,7 @@ class ExecutorDeExperimentos:
         # para cobrir qualquer trace sem matar runs legítimas longas.
         TIMEOUT_WORKER_TRAVADO = 10 * 60
 
-        pool = Pool(processes=numero_de_processos)
+        pool = Pool(processes=numero_de_processos, initializer=_fechar_banco_herdado)
         try:
             # IMapIterator.next(timeout) retorna em até 1s mesmo sem resultado —
             # isso permite checar _encerrar sem depender de wakeup externo.
