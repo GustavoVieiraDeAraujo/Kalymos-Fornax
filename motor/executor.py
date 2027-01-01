@@ -12,6 +12,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 from itertools import product
+import multiprocessing
 from multiprocessing import Pool, cpu_count
 
 from motor.modelos import (
@@ -636,7 +637,7 @@ class ExecutorDeExperimentos:
                     rodada_id, resultado, eventos_json, erro, inicio = iterator.next(timeout=1.0)
                 except StopIteration:
                     break
-                except TimeoutError:
+                except (TimeoutError, multiprocessing.TimeoutError):
                     # Sem resultado em 1s — checar encerramento e timeout de worker travado
                     if _encerrar.is_set():
                         logger.info("Encerramento solicitado — descarregando buffer antes de sair.")
